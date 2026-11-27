@@ -1,8 +1,8 @@
 use crate::pages::agent::{
-    agent_chat, agent_controls, agent_status, make_greeting, simulate_agent_reply, AgentTab,
-    AttachmentKind, ChatMessage, MessageRole,
+    agent_chat, agent_controls, agent_overview_reply, agent_status, make_greeting,
+    simulate_agent_reply, AgentTab, AttachmentKind, ChatMessage, MessageRole,
 };
-use crate::stores::use_ui_store;
+use crate::stores::{use_app_store, use_ui_store};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use web_sys::HtmlInputElement;
@@ -20,6 +20,7 @@ pub fn AgentPage() -> impl IntoView {
     let file_input_ref = NodeRef::<leptos::html::Input>::new();
     let video_input_ref = NodeRef::<leptos::html::Input>::new();
     let chat_ref = NodeRef::<leptos::html::Div>::new();
+    let app_store = use_app_store();
 
     let _scroll_to_bottom = move || {
         if let Some(el) = chat_ref.get() {
@@ -64,7 +65,9 @@ pub fn AgentPage() -> impl IntoView {
         let reply_id = id + 1;
         spawn_local(async move {
             gloo_timers::future::TimeoutFuture::new(900).await;
-            let reply = simulate_agent_reply(&tab, &text, &attachments);
+            let reply = app_store
+                .with(|s| agent_overview_reply(s, &tab, &text))
+                .unwrap_or_else(|| simulate_agent_reply(&tab, &text, &attachments));
             let agent_msg = ChatMessage {
                 _id: reply_id,
                 role: MessageRole::Agent,

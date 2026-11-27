@@ -2587,14 +2587,135 @@ html, body {
     color: var(--text-primary);
 }
 
-/* Inline detail grid inside asset card body (always visible) */
+/* Secondary line inside a detail cell — e.g. the platforms a BID PRICE
+   refers to. */
+.pf-detail-sub {
+    font-size: 10px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    letter-spacing: 0.3px;
+}
+
+.pf-detail-grid-inline .pf-detail-sub {
+    font-size: 9px;
+}
+
+/* Listing location/description cells cap at two lines like the asset
+   description display. No min-height: cells size to their content and the
+   grid stretches each row's cells to the tallest sibling, so a short box
+   next to a 3-line box still fills the row without faking empty lines. */
+.pf-detail-value-clamp2 {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    line-height: 1.4;
+    /* Fill the cell width: as a centred flex item the box otherwise
+       shrink-wraps to content and overflows both edges, hiding the start
+       of the text. Full width makes the clamp cut at the right edge so
+       the left side always shows first. */
+    align-self: stretch;
+    width: 100%;
+    text-align: left;
+}
+
+/* Centres text inside full-width detail cells (spec-base select, list
+   description, type & build editor) so they match the centred look of the
+   shrink-wrapped sibling values. */
+.pf-detail-center {
+    text-align: center;
+}
+
+/* Type & Build spec section header spans the full detail-grid width. */
+.pf-detail-spec-head {
+    grid-column: 1 / -1;
+}
+
+/* Square edges on every editor inside the asset detail grid — matches the
+   cell borders instead of the default 3px rounding (also squares the
+   focus-visible outline). */
+.pf-detail-grid-inline .pf-edit-input {
+    border-radius: 0;
+}
+
+/* Type combobox: one full-width input with the dropdown button embedded
+   inside its right edge; typing filters the list and opens it, the button
+   toggles it. */
+.pf-combo {
+    position: relative;
+}
+.pf-combo .pf-edit-input.pf-combo-input {
+    padding-right: 30px;
+}
+.pf-combo-btn {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    width: 28px;
+    border: none;
+    border-left: 1px solid var(--border-color);
+    border-radius: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.pf-combo-btn:hover:not(:disabled) {
+    background: var(--secondary-light);
+    color: var(--text-primary);
+}
+.pf-combo-btn:disabled {
+    cursor: default;
+    opacity: 0.6;
+}
+.pf-combo-list {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    z-index: 80;
+    margin-top: 2px;
+    background: var(--primary-bg);
+    border: 1px solid var(--border-color);
+    max-height: 180px;
+    overflow-y: auto;
+}
+.pf-combo-opt {
+    padding: 4px 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.pf-combo-opt:hover,
+.pf-combo-opt-hi {
+    background: var(--secondary-light);
+}
+
+/* Inline detail grid inside asset card body (always visible). Cells
+   stretch to their row's tallest sibling so every box in a row shares one
+   height — borders align and short cells next to tall ones still fill. */
 .pf-detail-grid-inline {
     grid-template-columns: repeat(2, 1fr);
     border-top: 1px solid var(--border-color);
+    /* Left edge comes from the grid itself: per-cell border-left keyed
+       off nth-child parity breaks whenever a full-width spec-head cell
+       shifts the count, producing doubled 2px seams downstream. Every
+       cell keeps only border-right (middle seam / right edge) +
+       border-bottom, so lines stay 1px regardless of spanners. */
+    border-left: 1px solid var(--border-color);
     padding: 0;
     gap: 0;
     margin-top: 0;
-    align-items: center;
+    align-items: stretch;
 }
 
 .pf-detail-grid-inline .pf-detail-cell {
@@ -2604,14 +2725,11 @@ html, body {
     border-top: none;
     border-right-width: 1px;
     border-bottom-width: 1px;
+    border-left: none;
 }
 
 .pf-detail-grid-inline .pf-detail-cell:nth-child(-n+2) {
     border-top: none;
-}
-
-.pf-detail-grid-inline .pf-detail-cell:nth-child(2n+1) {
-    border-left: 1px solid var(--border-color);
 }
 
 .pf-detail-grid-inline .pf-detail-label {
@@ -9729,6 +9847,9 @@ html, body {
 .pf-edit-input.pf-edit-desc {
     font-size: clamp(11px, 1.6vh, 13px);
     color: var(--text-secondary);
+    display: block;
+    width: 100%;
+    resize: vertical;
 }
 .pf-edit-input.pf-edit-addr {
     font-size: clamp(13px, 2vh, 15px);
@@ -10155,7 +10276,7 @@ html, body {
 .ai-list-body > .ai-list-portfolio,
 .ai-list-body > .ai-list-name,
 .ai-list-body > .ai-list-addr,
-.ai-list-body > .ai-doc-slider {
+.ai-list-body > .ai-slider-edge {
     flex: 1;
     display: flex;
     align-items: center;
@@ -10163,14 +10284,14 @@ html, body {
 
 /* Doc tiles stretch to the full height of their slider row so they
    touch the top and bottom edges instead of floating centred */
-.ai-list-body > .ai-doc-slider {
+.ai-slider-edge > .ai-doc-slider {
     align-items: stretch;
 }
 
 .ai-list-body > .pf-detail-grid-inline {
     flex: 1;
     display: grid;
-    align-items: center;
+    align-items: stretch;
 }
 
 .ai-list-body > .ai-list-portfolio,
@@ -10230,6 +10351,7 @@ html, body {
     flex: 1;
     align-items: stretch;
     overflow-y: hidden;
+    scroll-behavior: smooth;
 }
 .ai-doc-slider::-webkit-scrollbar {
     height: 4px;
@@ -10298,6 +10420,60 @@ html, body {
     font-weight: 700;
     color: var(--text-secondary);
     letter-spacing: 0.5px;
+}
+
+/* Edge-fade scroll arrows for horizontal doc sliders: each button's
+   background is strongest at the slider edge and fades to fully
+   transparent toward the centre so scrolled tiles dissolve underneath. */
+.ai-slider-edge {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    display: flex;
+}
+.ai-slider-edge > .ai-doc-slider {
+    flex: 1;
+    min-width: 0;
+}
+.doc-edge-arrow {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 46px;
+    z-index: 4;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: none;
+    cursor: pointer;
+    font-size: 16px;
+    line-height: 1;
+    color: var(--text-secondary);
+    opacity: 0.6;
+    transition: opacity 0.15s ease, color 0.15s ease;
+}
+.doc-edge-arrow-l {
+    left: 0;
+    background: linear-gradient(to right,
+        color-mix(in srgb, var(--secondary-bg) 92%, transparent) 0%,
+        color-mix(in srgb, var(--secondary-bg) 55%, transparent) 55%,
+        transparent 100%);
+}
+.doc-edge-arrow-r {
+    right: 0;
+    background: linear-gradient(to left,
+        color-mix(in srgb, var(--secondary-bg) 92%, transparent) 0%,
+        color-mix(in srgb, var(--secondary-bg) 55%, transparent) 55%,
+        transparent 100%);
+}
+.doc-edge-arrow:hover {
+    opacity: 1;
+    color: var(--highlight);
+}
+.doc-edge-arrow.doc-edge-hidden {
+    opacity: 0;
+    pointer-events: none;
 }
 
 .ai-doc-tooltip {
@@ -10897,9 +11073,9 @@ html, body {
     align-items: start;
     gap: 0;
     padding: 0;
-    /* pull up 1px so the toggle bar's top border shares the row above's
-       bottom border — single ceiling line, no gap */
-    margin-top: -1px;
+    /* auto margin pins the block to the card's floor line — flex:1 siblings
+       absorb free space first, so this only kicks in when they don't */
+    margin-top: auto;
 }
 
 .ai-asset-section {
@@ -10944,6 +11120,9 @@ html, body {
     display: flex;
     flex-wrap: nowrap;
     gap: 0;
+    /* pull up 1px so the toggle bar's top border shares the row above's
+       bottom border — single ceiling line, no gap */
+    margin-top: -1px;
     /* top/left/right borders form the block's ceiling + walls; the open
        panel's top border is the interior divider, card line is the floor */
     border: 1px solid var(--border-color);
@@ -10954,6 +11133,11 @@ html, body {
 .ai-section-toggle {
     flex: 1 1 0;
     min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    /* twice the previous ~24px bar height */
+    min-height: 48px;
     padding: 5px 8px;
     font-size: 11px;
     font-weight: 600;
@@ -11033,17 +11217,54 @@ html, body {
 .mp-card {
     border: 1px solid var(--border-color);
     border-radius: 0;
-    padding: 8px 10px;
+    padding: 8px 120px 8px 10px;
     background: var(--secondary-bg);
     display: flex;
     flex-direction: column;
     gap: 6px;
+    position: relative;
+}
+
+/* No-permission cards have no action rail — reclaim the reserved space. */
+.mp-card-norail {
+    padding-right: 10px;
+}
+
+/* While the listing form is open it owns the full card width — the action
+   rail hides and its reserved space is reclaimed so info touches both
+   edges. */
+.mp-card-editing {
+    padding-right: 10px;
+}
+
+.mp-card-editing .mp-card-actions {
+    display: none;
 }
 
 .mp-card-head {
     display: flex;
     align-items: center;
     gap: 8px;
+    position: relative;
+}
+
+/* Marketplace name + description block. */
+.mp-card-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+}
+
+.mp-card-desc {
+    font-size: 10px;
+    color: var(--text-secondary, #9aa4b2);
+    line-height: 1.35;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: line-clamp;
 }
 
 .mp-card-icon {
@@ -11055,6 +11276,10 @@ html, body {
     font-weight: 700;
     color: var(--text-primary);
     flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .mp-badge {
@@ -19921,6 +20146,23 @@ body:active .messenger-resizer {
     padding: 0 4px;
 }
 
+/* Long-text rows (description, status, tags) wrap instead of truncating so
+   the info uses the full left-to-right space. */
+.mp-af-row.mp-af-wrap {
+    align-items: flex-start;
+}
+
+.mp-af-row.mp-af-wrap .mp-af-value {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    padding-top: 1px;
+}
+
+.mp-af-row.mp-af-wrap .mp-af-editable {
+    align-self: flex-start;
+}
+
 select.mp-af-input {
     height: 22px;
 }
@@ -19933,6 +20175,18 @@ select.mp-af-input {
 
 /* Marketplace doc picker — horizontal tile strip, same shape as the
    asset .ai-doc-slider documentation row */
+.mp-af-doc-search {
+    margin: 2px 0 4px;
+    font-size: 11px;
+    padding: 4px 8px;
+}
+
+.mp-af-doc-empty {
+    padding: 8px 0;
+    font-size: 11px;
+    color: var(--text-secondary);
+}
+
 .mp-af-doc-list {
     display: flex;
     gap: 0;
@@ -20113,6 +20367,60 @@ select.mp-af-input {
     white-space: nowrap;
 }
 
+/* Marketplace card head — action buttons stack vertically in their own
+   column on the right: equal widths sized to the widest label, edges
+   touching each other and the container's right/top/bottom. */
+/* Action rail — out of flow so it never adds height. Spans the full card
+   height; the -1px offsets overlap the card/section borders so button edges
+   merge into single lines instead of doubling them. */
+.mp-card-actions {
+    position: absolute;
+    top: -1px;
+    right: -1px;
+    bottom: -1px;
+    width: 110px;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+}
+
+.mp-card-actions > .mp-head-btn {
+    flex: 1 1 0;
+    min-height: 0;
+    width: 100%;
+    padding: 0 6px;
+    font-size: 9px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.mp-card-actions > .mp-badge-square {
+    flex: 1 1 0;
+    min-height: 0;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Stacked buttons share one border line instead of a doubled seam. */
+.mp-card-actions > * + * {
+    margin-top: -1px;
+}
+
+/* Hovered button rises above its neighbours so every edge shows the
+   highlight — shared seams and the card/section lines underneath would
+   otherwise paint over it. */
+.mp-card-actions > .mp-head-btn:hover {
+    z-index: 1;
+}
+
 .mp-head-btn:hover {
     border-color: var(--highlight);
     color: var(--highlight);
@@ -20188,6 +20496,18 @@ select.mp-af-input {
     padding: 4px 12px;
     font-size: clamp(11px, 1.6vh, 13px);
     white-space: nowrap;
+}
+
+/* Status slot while a listing detail is open — same equal-width segment
+   as the Kind/Status/Sort buttons it replaces. */
+.marketplace-status-select {
+    appearance: auto;
+    font-family: inherit;
+    cursor: pointer;
+}
+
+.marketplace-status-static {
+    cursor: default;
 }
 
 .marketplace-grid {
@@ -20674,4 +20994,100 @@ select.mp-af-input {
 .mp-bid-form .login-input {
     flex: 1;
     min-width: 90px;
+}
+
+/* Consolidated bids panel — collates bids across all marketplace listings */
+.mp-bids-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    border: 1px solid var(--border-color);
+    background: var(--secondary-bg);
+}
+
+.mp-bids-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.mp-bids-title {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+    color: var(--text-secondary);
+    text-transform: uppercase;
+}
+
+.mp-bids-summary {
+    font-size: 10px;
+    color: var(--text-secondary);
+}
+
+.mp-bid-mp {
+    flex-shrink: 0;
+    font-size: 8px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+    padding: 1px 5px;
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    max-width: 90px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mp-bid-form-all .mp-bid-select {
+    flex: 0 0 auto;
+    min-width: 0;
+    width: auto;
+    max-width: 150px;
+}
+
+/* Marketplace listing media selection (tap-and-hold on asset doc/image) */
+.ai-doc-listed {
+    position: relative;
+    outline: 2px solid #4da3ff;
+    outline-offset: -2px;
+}
+.ai-doc-listed::after {
+    content: "\1F6D2 ";
+    position: absolute;
+    top: 2px;
+    right: 3px;
+    font-size: 10px;
+}
+.ai-image-listed {
+    outline: 2px solid #4da3ff;
+    outline-offset: -2px;
+    border-radius: 6px;
+}
+.ai-listing-setup {
+    margin: 6px 0 2px;
+}
+.mp-af-media-hint {
+    font-size: 10px;
+    opacity: 0.85;
+    line-height: 1.4;
+}
+
+/* Listing-setup marketplace dropdown */
+.ai-listing-menu-wrap {
+    position: relative;
+    display: inline-block;
+    margin-bottom: 6px;
+}
+.ai-listing-menu {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    z-index: 60;
+    min-width: 180px;
+}
+.ai-listing-menu-active {
+    font-weight: 700;
 }

@@ -2,7 +2,7 @@ use crate::stores::{use_app_store, use_ui_store, AppStore};
 use leptos::prelude::*;
 use uuid::Uuid;
 
-use super::{csv_to_list, MarketplaceListing};
+use super::{csv_to_list, schedule_portfolio_save, MarketplaceListing};
 
 /// Locate any entity's metadata object — assets included — for the
 /// shared `metadata["red_listing"]` slot.
@@ -151,17 +151,7 @@ pub(crate) fn save_red_listing(
             obj.remove("red_listing");
         }
     });
-    if let Some(p) = app_store
-        .get()
-        .portfolios
-        .iter()
-        .find(|p| p.id == portfolio_id)
-        .cloned()
-    {
-        leptos::task::spawn_local(async move {
-            let _ = crate::server::save_portfolio(p).await;
-        });
-    }
+    schedule_portfolio_save(app_store, portfolio_id);
 }
 
 /// Which portfolio entity a Red Marketplace listing describes.
@@ -397,11 +387,9 @@ pub(crate) fn RedListingPanel(
                 RedEntityKind::Portfolio => p.id == entity_id,
                 _ => p.asset_groups.iter().any(|g| g.id == entity_id),
             };
-            touches.then(|| p.clone())
+            touches.then(|| p.id)
         }) {
-            leptos::task::spawn_local(async move {
-                let _ = crate::server::save_portfolio(p).await;
-            });
+            schedule_portfolio_save(app_store, p);
         }
     };
 

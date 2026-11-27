@@ -7,11 +7,12 @@ use crate::models::{MessageStatus, MessengerState};
 #[cfg(feature = "hydrate")]
 use crate::server::{save_messenger_state, send_secure_message};
 use crate::stores::{use_app_store, use_calendar_store, use_messenger_store, AppStore, MessengerStore};
+use crate::types::AssetType;
 use chrono::{Duration, NaiveDate, Utc};
 use leptos::prelude::*;
 use std::collections::HashSet;
 use std::sync::atomic::Ordering;
-use super::{document_icon, phantom_edit_scope};
+use super::{phantom_edit_scope, schedule_portfolio_save};
 use uuid::Uuid;
 use wasm_bindgen::JsCast;
 
@@ -38,7 +39,7 @@ static MARKETPLACES: &[MarketplaceDef] = &[
         // Internal marketplace — no external channel type or connect flow.
         channel_type: None,
         auth: &[],
-        hint: "List on the Red Marketplace — visible to your network in the Marketplace tab.",
+        hint: "Master listing hub — other marketplaces sync their listing info here.",
     },
     MarketplaceDef {
         key: "EBay",
@@ -1893,7 +1894,7 @@ pub(crate) fn ChannelManagementWindow(channel_id: Uuid, on_close: Callback<()>) 
 // marketplace API integration is future work.
 // ---------------------------------------------------------------------------
 
-fn find_asset_in_store(s: &AppStore, asset_id: Uuid) -> Option<crate::models::Asset> {
+pub(crate) fn find_asset_in_store(s: &AppStore, asset_id: Uuid) -> Option<crate::models::Asset> {
     for p in &s.portfolios {
         if let Some(a) = p.assets.iter().find(|a| a.id == asset_id) {
             return Some(a.clone());
@@ -1905,6 +1906,33 @@ fn find_asset_in_store(s: &AppStore, asset_id: Uuid) -> Option<crate::models::As
         }
     }
     None
+}
+
+/// Document names the owner flagged for marketplace listings via
+/// tap-and-hold on the asset's doc strip.
+pub(crate) fn asset_listing_doc_names(a: &crate::models::Asset) -> Vec<String> {
+    a.documents
+        .iter()
+        .filter(|d| d.listing_enabled)
+        .map(|d| d.name.clone())
+        .collect()
+}
+
+/// Photo URLs flagged for listings. `metadata["listing_images"]` stores the
+/// enabled set; when the key is absent every image counts (legacy assets).
+pub(crate) fn asset_listing_photo_urls(a: &crate::models::Asset) -> Vec<String> {
+    match a.metadata.get("listing_images").and_then(|v| v.as_array()) {
+        Some(arr) => {
+            let set: std::collections::HashSet<&str> =
+                arr.iter().filter_map(|v| v.as_str()).collect();
+            a.images
+                .iter()
+                .filter(|u| set.contains(u.as_str()))
+                .cloned()
+                .collect()
+        }
+        None => a.images.clone(),
+    }
 }
 
 /// Lightweight (id, name, file_type) list of an asset's documents for the
@@ -1992,7 +2020,7 @@ pub(crate) fn csv_to_list(buf: &str) -> Vec<String> {
         .collect()
 }
 
-fn load_sales_profile(s: &AppStore, asset_id: Uuid) -> SalesProfile {
+pub(crate) fn load_sales_profile(s: &AppStore, asset_id: Uuid) -> SalesProfile {
     find_asset_metadata(s, asset_id)
         .and_then(|m| m.get("sales").cloned())
         .and_then(|v| serde_json::from_value(v).ok())
@@ -2039,7 +2067,7 @@ pub(crate) struct SharedListingInfo {
     pub notes: String,
 }
 
-fn load_shared_info(s: &AppStore, asset_id: Uuid) -> SharedListingInfo {
+pub(crate) fn load_shared_info(s: &AppStore, asset_id: Uuid) -> SharedListingInfo {
     find_asset_metadata(s, asset_id)
         .and_then(|m| m.get("listing_shared").cloned())
         .and_then(|v| serde_json::from_value(v).ok())
@@ -2059,6 +2087,840 @@ fn save_shared_info(s: &mut AppStore, asset_id: Uuid, info: &SharedListingInfo) 
             .unwrap()
             .insert("listing_shared".to_string(), v);
     }
+}
+
+// ===== Type & Build-governed listing specs =====
+// Each asset type/subtype declares the details a marketplace listing should
+// carry — property gets beds/baths, machinery gets serial/hours, and so on.
+// Values persist in `asset.metadata["type_specs"]` and are editable both in
+// the asset's detail grid and inside each marketplace listing form.
+
+fn ts(key: &'static str, label: &'static str) -> (&'static str, &'static str) {
+    (key, label)
+}
+
+/// Spec fields for one type/subtype pair — `sub` is matched
+/// case-insensitively against the known build names.
+fn spec_fields_for(ty: &AssetType, sub_raw: &str) -> Vec<(&'static str, &'static str)> {
+    let sub = sub_raw.trim().to_lowercase();
+    match ty {
+        AssetType::RealEstate => match sub.as_str() {
+            "land" => vec![
+                ts("land_size", "Land size"),
+                ts("frontage", "Frontage"),
+                ts("zoning", "Zoning"),
+            ],
+            "commercial" => vec![
+                ts("net_area", "Net area (m²)"),
+                ts("zoning", "Zoning"),
+                ts("year_built", "Year built"),
+                ts("car_spaces", "Car spaces"),
+                ts("foot_traffic", "Foot traffic"),
+                ts("signage", "Signage"),
+            ],
+            "industrial" => vec![
+                ts("net_area", "Net area (m²)"),
+                ts("zoning", "Zoning"),
+                ts("year_built", "Year built"),
+                ts("car_spaces", "Car spaces"),
+                ts("clearance_height", "Clearance height (m)"),
+                ts("power_supply", "Power supply"),
+            ],
+            "retail" => vec![
+                ts("net_area", "Net area (m²)"),
+                ts("zoning", "Zoning"),
+                ts("year_built", "Year built"),
+                ts("car_spaces", "Car spaces"),
+                ts("foot_traffic", "Foot traffic"),
+                ts("signage", "Signage"),
+            ],
+            "apartment" | "unit" => vec![
+                ts("beds", "Beds"),
+                ts("baths", "Baths"),
+                ts("car_spaces", "Car spaces"),
+                ts("strata", "Strata"),
+                ts("floor_level", "Floor level"),
+                ts("year_built", "Year built"),
+            ],
+            "townhouse" => vec![
+                ts("beds", "Beds"),
+                ts("baths", "Baths"),
+                ts("car_spaces", "Car spaces"),
+                ts("land_size", "Land size"),
+                ts("strata", "Strata"),
+                ts("year_built", "Year built"),
+            ],
+            _ => vec![
+                ts("beds", "Beds"),
+                ts("baths", "Baths"),
+                ts("car_spaces", "Car spaces"),
+                ts("land_size", "Land size"),
+                ts("year_built", "Year built"),
+                ts("council_rates", "Council rates"),
+            ],
+        },
+        AssetType::Vehicle => match sub.as_str() {
+            "car" => vec![
+                ts("make", "Make"),
+                ts("model", "Model"),
+                ts("year", "Year"),
+                ts("body", "Body type"),
+                ts("seats", "Seats"),
+                ts("odometer", "Odometer (km)"),
+                ts("fuel", "Fuel"),
+                ts("transmission", "Transmission"),
+                ts("vin", "VIN / plate"),
+            ],
+            "truck" => vec![
+                ts("make", "Make"),
+                ts("model", "Model"),
+                ts("year", "Year"),
+                ts("cab", "Cab type"),
+                ts("payload", "Payload (kg)"),
+                ts("gvm", "GVM (kg)"),
+                ts("odometer", "Odometer (km)"),
+                ts("fuel", "Fuel"),
+                ts("vin", "VIN / plate"),
+            ],
+            "van" => vec![
+                ts("make", "Make"),
+                ts("model", "Model"),
+                ts("year", "Year"),
+                ts("seats", "Seats"),
+                ts("payload", "Payload (kg)"),
+                ts("odometer", "Odometer (km)"),
+                ts("fuel", "Fuel"),
+                ts("transmission", "Transmission"),
+                ts("vin", "VIN / plate"),
+            ],
+            "trailer" => vec![
+                ts("year", "Year"),
+                ts("length", "Length (m)"),
+                ts("payload", "Payload (kg)"),
+                ts("gvm", "GVM (kg)"),
+                ts("axles", "Axles"),
+                ts("vin", "VIN"),
+            ],
+            "bus" => vec![
+                ts("make", "Make"),
+                ts("model", "Model"),
+                ts("year", "Year"),
+                ts("seats", "Seats"),
+                ts("odometer", "Odometer (km)"),
+                ts("fuel", "Fuel"),
+                ts("vin", "VIN / plate"),
+            ],
+            "rv" => vec![
+                ts("make", "Make"),
+                ts("model", "Model"),
+                ts("year", "Year"),
+                ts("length", "Length (m)"),
+                ts("sleeps", "Sleeps"),
+                ts("fuel", "Fuel"),
+                ts("vin", "VIN / plate"),
+            ],
+            "motorcycle" => vec![
+                ts("make", "Make"),
+                ts("model", "Model"),
+                ts("year", "Year"),
+                ts("odometer", "Odometer (km)"),
+                ts("engine_cc", "Engine (cc)"),
+                ts("vin", "VIN / plate"),
+            ],
+            "boat" => vec![
+                ts("make", "Make"),
+                ts("model", "Model"),
+                ts("year", "Year"),
+                ts("length", "Length (m)"),
+                ts("engine_hours", "Engine hours"),
+                ts("hull", "Hull material"),
+            ],
+            _ => vec![
+                ts("make", "Make"),
+                ts("model", "Model"),
+                ts("year", "Year"),
+                ts("odometer", "Odometer (km)"),
+                ts("fuel", "Fuel"),
+                ts("transmission", "Transmission"),
+                ts("vin", "VIN / plate"),
+            ],
+        },
+        AssetType::Equipment => match sub.as_str() {
+            "machinery" => vec![
+                ts("serial", "Serial"),
+                ts("hours", "Hours used"),
+                ts("power", "Power source"),
+                ts("weight", "Weight (kg)"),
+                ts("year_made", "Year made"),
+            ],
+            "electronics" => vec![
+                ts("brand", "Brand"),
+                ts("model", "Model"),
+                ts("storage", "Storage"),
+                ts("screen", "Screen size"),
+                ts("battery", "Battery health"),
+            ],
+            "furniture" => vec![
+                ts("material", "Material"),
+                ts("dimensions", "Dimensions"),
+                ts("colour", "Colour"),
+                ts("condition_note", "Condition notes"),
+            ],
+            "it hardware" => vec![
+                ts("brand", "Brand"),
+                ts("model", "Model"),
+                ts("storage", "Storage"),
+                ts("specs", "Specs"),
+                ts("serial", "Serial"),
+                ts("warranty_info", "Warranty"),
+            ],
+            "tools" => vec![
+                ts("brand", "Brand"),
+                ts("model", "Model"),
+                ts("tool_type", "Tool type"),
+                ts("voltage", "Voltage"),
+                ts("serial", "Serial"),
+            ],
+            "appliances" => vec![
+                ts("brand", "Brand"),
+                ts("model", "Model"),
+                ts("appliance_type", "Appliance type"),
+                ts("energy_rating", "Energy rating"),
+                ts("serial", "Serial"),
+                ts("warranty_info", "Warranty"),
+            ],
+            _ => vec![
+                ts("brand", "Brand"),
+                ts("model", "Model"),
+                ts("power", "Power"),
+                ts("serial", "Serial"),
+                ts("year_made", "Year made"),
+            ],
+        },
+        AssetType::Stock => match sub.as_str() {
+            "etf" => vec![
+                ts("ticker", "Ticker"),
+                ts("exchange", "Exchange"),
+                ts("units", "Units / shares"),
+                ts("expense_ratio", "Expense ratio %"),
+            ],
+            "options" => vec![
+                ts("underlying", "Underlying"),
+                ts("strike", "Strike price"),
+                ts("expiry", "Expiry"),
+                ts("quantity", "Contracts"),
+                ts("premium", "Premium"),
+            ],
+            "futures" => vec![
+                ts("underlying", "Underlying"),
+                ts("contract_month", "Contract month"),
+                ts("quantity", "Contracts"),
+                ts("margin", "Margin"),
+            ],
+            "bonds" => vec![
+                ts("issuer", "Issuer"),
+                ts("coupon", "Coupon %"),
+                ts("maturity", "Maturity"),
+                ts("face_value", "Face value"),
+            ],
+            _ => vec![
+                ts("ticker", "Ticker"),
+                ts("exchange", "Exchange"),
+                ts("quantity", "Quantity"),
+                ts("dividend_yield", "Dividend yield"),
+            ],
+        },
+        AssetType::Bond => vec![
+            ts("issuer", "Issuer"),
+            ts("coupon", "Coupon %"),
+            ts("maturity", "Maturity"),
+            ts("face_value", "Face value"),
+            ts("rating", "Credit rating"),
+        ],
+        AssetType::Commodity => match sub.as_str() {
+            "metals" => vec![
+                ts("metal_type", "Metal"),
+                ts("quantity", "Quantity"),
+                ts("grade", "Grade"),
+                ts("origin", "Origin"),
+                ts("delivery", "Delivery month"),
+            ],
+            "energy" => vec![
+                ts("product", "Product (oil/gas/etc)"),
+                ts("quantity", "Quantity"),
+                ts("unit", "Unit"),
+                ts("grade", "Grade"),
+                ts("delivery", "Delivery month"),
+            ],
+            "livestock" => vec![
+                ts("animal_type", "Animal type"),
+                ts("head_count", "Head count"),
+                ts("weight", "Weight (kg)"),
+                ts("origin", "Origin"),
+            ],
+            _ => vec![
+                ts("crop", "Crop / product"),
+                ts("quantity", "Quantity"),
+                ts("grade", "Grade"),
+                ts("origin", "Origin"),
+                ts("delivery", "Delivery month"),
+            ],
+        },
+        AssetType::Digital => match sub.as_str() {
+            "software" => vec![
+                ts("platform", "Platform"),
+                ts("license_key", "License key"),
+                ts("seats", "Seats / users"),
+                ts("version", "Version"),
+                ts("unlock", "Unlock date"),
+            ],
+            "domain" => vec![
+                ts("registrar", "Registrar"),
+                ts("expires", "Expiry date"),
+                ts("auto_renew", "Auto-renew"),
+            ],
+            "nft" => vec![
+                ts("platform", "Platform"),
+                ts("contract", "Contract address"),
+                ts("token_id", "Token ID"),
+                ts("supply", "Supply"),
+            ],
+            "license" => vec![
+                ts("platform", "Platform"),
+                ts("license_key", "License key"),
+                ts("seats", "Seats"),
+                ts("expires", "Expiry date"),
+            ],
+            _ => vec![
+                ts("platform", "Platform"),
+                ts("wallet", "Wallet"),
+                ts("contract", "Contract address"),
+                ts("supply", "Supply"),
+                ts("unlock", "Unlock date"),
+            ],
+        },
+        AssetType::IntellectualProperty => match sub.as_str() {
+            "patent" => vec![
+                ts("jurisdiction", "Jurisdiction"),
+                ts("patent_number", "Patent number"),
+                ts("filed", "Filed"),
+                ts("expires", "Expires"),
+                ts("licensed", "Licensed"),
+            ],
+            "trademark" => vec![
+                ts("jurisdiction", "Jurisdiction"),
+                ts("mark_number", "Mark number"),
+                ts("classes", "Classes"),
+                ts("filed", "Filed"),
+                ts("expires", "Expires"),
+                ts("licensed", "Licensed"),
+            ],
+            "copyright" => vec![
+                ts("jurisdiction", "Jurisdiction"),
+                ts("registration", "Registration no."),
+                ts("filed", "Filed"),
+                ts("licensed", "Licensed"),
+            ],
+            "trade secret" => vec![
+                ts("filed", "Date established"),
+                ts("licensed", "Licensed"),
+                ts("jurisdiction", "Jurisdiction"),
+            ],
+            _ => vec![
+                ts("jurisdiction", "Jurisdiction"),
+                ts("filed", "Filed"),
+                ts("expires", "Expires"),
+                ts("licensed", "Licensed"),
+            ],
+        },
+        AssetType::Channel => match sub.as_str() {
+            "direct" | "website" => vec![
+                ts("url", "URL"),
+                ts("monthly_bookings", "Bookings / month"),
+                ts("revenue_share", "Revenue share"),
+                ts("contact_channel", "Contact channel"),
+            ],
+            _ => vec![
+                ts("platform", "Platform"),
+                ts("url", "URL"),
+                ts("occupancy", "Occupancy %"),
+                ts("guest_rating", "Guest rating"),
+                ts("revenue_share", "Revenue share"),
+            ],
+        },
+        AssetType::Furniture => vec![
+            ts("material", "Material"),
+            ts("dimensions", "Dimensions"),
+            ts("colour", "Colour"),
+            ts("style", "Style"),
+            ts("condition_note", "Condition notes"),
+        ],
+        AssetType::Clothing => vec![
+            ts("brand", "Brand"),
+            ts("size", "Size"),
+            ts("colour", "Colour"),
+            ts("material", "Material"),
+            ts("condition_note", "Condition notes"),
+        ],
+        AssetType::Jewelry => vec![
+            ts("material", "Material"),
+            ts("karat", "Karat / purity"),
+            ts("gemstone", "Gemstone"),
+            ts("hallmarks", "Hallmarks"),
+            ts("certificate", "Certificate"),
+            ts("condition_note", "Condition notes"),
+        ],
+        AssetType::Collectibles => vec![
+            ts("era", "Era / period"),
+            ts("provenance", "Provenance"),
+            ts("edition", "Edition / mintage"),
+            ts("certificate", "Certificate"),
+            ts("condition_note", "Condition notes"),
+        ],
+        AssetType::Media => vec![
+            ts("format", "Format"),
+            ts("genre", "Genre"),
+            ts("edition", "Edition"),
+            ts("region", "Region code"),
+            ts("condition_note", "Condition notes"),
+        ],
+        AssetType::ToysAndGames => vec![
+            ts("brand", "Brand"),
+            ts("completeness", "Completeness"),
+            ts("age_rating", "Age rating"),
+            ts("condition_note", "Condition notes"),
+        ],
+        AssetType::SportingGoods => vec![
+            ts("brand", "Brand"),
+            ts("size", "Size"),
+            ts("condition_note", "Condition notes"),
+        ],
+        AssetType::MusicalInstruments => vec![
+            ts("brand", "Brand"),
+            ts("model", "Model"),
+            ts("serial", "Serial"),
+            ts("year_made", "Year made"),
+            ts("condition_note", "Condition notes"),
+        ],
+        AssetType::Baby => vec![
+            ts("size", "Size / age"),
+            ts("safety_certified", "Safety certified"),
+            ts("condition_note", "Condition notes"),
+        ],
+        AssetType::Pet => vec![
+            ts("size", "Size"),
+            ts("health_notes", "Health notes"),
+            ts("condition_note", "Condition notes"),
+        ],
+        AssetType::Electronics => vec![
+            ts("brand", "Brand"),
+            ts("model", "Model"),
+            ts("specs", "Specs"),
+            ts("serial", "Serial"),
+            ts("warranty_info", "Warranty"),
+        ],
+        AssetType::AutoParts => vec![
+            ts("part_type", "Part type"),
+            ts("fitment", "Fitment"),
+            ts("brand", "Brand"),
+            ts("condition_note", "Condition notes"),
+        ],
+        AssetType::Custom(_) => vec![
+            ts("brand", "Brand"),
+            ts("model", "Model"),
+            ts("size", "Size"),
+            ts("colour", "Colour"),
+            ts("material", "Material"),
+        ],
+    }
+}
+
+/// Spec keys that share storage with the cross-marketplace shared block —
+/// one value, one store, so the marketplace never lists the same datum
+/// under both SHARED and TYPE & BUILD. `make` is a vehicle's brand and
+/// `dimensions` the shared "size / dims" field.
+fn spec_shared_field(key: &str) -> Option<&'static str> {
+    match key {
+        "brand" | "make" => Some("brand"),
+        "model" => Some("model"),
+        "size" | "dimensions" => Some("size"),
+        "colour" => Some("colour"),
+        "material" => Some("material"),
+        _ => None,
+    }
+}
+
+/// Decoded `type_spec_base` override — an optional custom title plus an
+/// optional schema base. `base: None` means the asset's own Type & Build
+/// drives the spec fields (a title alone still applies to that own type).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SpecBaseOverride {
+    pub title: Option<String>,
+    pub base: Option<(AssetType, String)>,
+}
+
+/// Parse the "TypeLabel|Subtype" base segment (also accepts a bare type).
+fn parse_spec_base_base(raw: &str) -> Option<(AssetType, String)> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let (t, s) = raw.split_once('|').unwrap_or((raw, ""));
+    Some((AssetType::from_input(t.trim()), s.trim().to_string()))
+}
+
+/// Decode a stored `type_spec_base` string — legacy "Type|Subtype" pipe
+/// format, or JSON {"title": ..., "base": "Type|Subtype"} when a custom
+/// title is set. Empty/absent means no override.
+fn parse_spec_base_value(raw: &str) -> Option<SpecBaseOverride> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if raw.starts_with('{') {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) {
+            let title = v
+                .get("title")
+                .and_then(|t| t.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let base = v
+                .get("base")
+                .and_then(|b| b.as_str())
+                .and_then(parse_spec_base_base);
+            if title.is_none() && base.is_none() {
+                return None;
+            }
+            return Some(SpecBaseOverride { title, base });
+        }
+    }
+    Some(SpecBaseOverride {
+        title: None,
+        base: parse_spec_base_base(raw),
+    })
+}
+
+/// The asset's explicit spec base override, fully decoded.
+fn asset_spec_base_override(a: &Asset) -> Option<SpecBaseOverride> {
+    a.metadata
+        .get("type_spec_base")
+        .and_then(|v| v.as_str())
+        .and_then(parse_spec_base_value)
+}
+
+/// The schema base half of the override — `metadata["type_spec_base"]`
+/// "TypeLabel|Subtype" (e.g. "RealEstate|House") so a Custom type like
+/// "testestate" can declare the specs of a real type+build.
+fn asset_spec_base(a: &Asset) -> Option<(AssetType, String)> {
+    asset_spec_base_override(a).and_then(|o| o.base)
+}
+
+/// The type/subtype actually driving this asset's spec fields — the spec
+/// base override when set, otherwise the asset's own Type & Build.
+pub(crate) fn effective_spec_base(a: &Asset) -> (AssetType, String) {
+    asset_spec_base(a).unwrap_or_else(|| {
+        (
+            a.asset_type.clone(),
+            a.asset_subtype.clone().unwrap_or_default(),
+        )
+    })
+}
+
+/// Spec fields the asset's effective Type & Build base declares.
+pub(crate) fn type_spec_fields(a: &Asset) -> Vec<(&'static str, &'static str)> {
+    let (ty, sub) = effective_spec_base(a);
+    spec_fields_for(&ty, &sub)
+}
+
+/// Custom title set on the spec base, when present — replaces the
+/// type/subtype label shown for this asset's specs.
+pub(crate) fn spec_base_title(a: &Asset) -> Option<String> {
+    asset_spec_base_override(a).and_then(|o| o.title)
+}
+
+/// "Type label / subtype" for the effective spec base — shown in the
+/// asset grid and marketplace TYPE & BUILD headers. A custom title wins
+/// over the underlying type/subtype label.
+pub(crate) fn spec_base_label(a: &Asset) -> (String, String) {
+    if let Some(title) = spec_base_title(a) {
+        return (title, String::new());
+    }
+    let (ty, sub) = effective_spec_base(a);
+    (ty.display_label(), sub)
+}
+
+/// (base input text, title text) for the spec-base editor — both "" when
+/// no override is stored so placeholders can show the asset's own type.
+/// Base text uses the friendly "Type — Subtype" form the datalist offers.
+pub(crate) fn spec_base_display_parts(a: &Asset) -> (String, String) {
+    match asset_spec_base_override(a) {
+        None => (String::new(), String::new()),
+        Some(o) => {
+            let base = o
+                .base
+                .map(|(ty, sub)| {
+                    let t = ty.display_label();
+                    let sub = sub.trim();
+                    if sub.is_empty() {
+                        t
+                    } else {
+                        format!("{} — {}", t, sub)
+                    }
+                })
+                .unwrap_or_default();
+            (base, o.title.unwrap_or_default())
+        }
+    }
+}
+
+/// Parse free text into a canonical (AssetType, subtype) base — accepts
+/// the friendly "Real Estate — House" datalist form, the stored
+/// "RealEstate|House" pipe form, or a bare custom type like "testestate".
+fn normalize_spec_base_input(s: &str) -> Option<(AssetType, String)> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let (t, sub) = if let Some((a, b)) = s.split_once(" — ") {
+        (a.trim(), b.trim().to_string())
+    } else if let Some((a, b)) = s.split_once('|') {
+        (a.trim(), b.trim().to_string())
+    } else {
+        (s, String::new())
+    };
+    if t.is_empty() {
+        return None;
+    }
+    Some((AssetType::from_input(t), sub))
+}
+
+/// Encode the spec-base editor's two fields into the stored
+/// `type_spec_base` string — legacy "Type|Subtype" when untitled, JSON
+/// {"title","base"} when a custom title is set. Empty title+base clears
+/// the override so the asset's own Type & Build drives the specs again.
+pub(crate) fn encode_spec_base(title: &str, base_input: &str) -> String {
+    let title = title.trim();
+    let base_str = normalize_spec_base_input(base_input)
+        .map(|(ty, sub)| {
+            let t = ty.to_input_string();
+            if sub.is_empty() {
+                t
+            } else {
+                format!("{}|{}", t, sub)
+            }
+        })
+        .unwrap_or_default();
+    if title.is_empty() {
+        return base_str;
+    }
+    serde_json::json!({ "title": title, "base": base_str }).to_string()
+}
+
+/// Persist the spec base override — the encoded string produced by
+/// `encode_spec_base`, or empty to clear and fall back to the asset's
+/// own Type & Build.
+pub(crate) fn set_asset_spec_base(s: &mut AppStore, asset_id: Uuid, value: String) {
+    let Some(a) = find_asset_mut(s, asset_id) else {
+        return;
+    };
+    if !a.metadata.is_object() {
+        a.metadata = serde_json::json!({});
+    }
+    let obj = a.metadata.as_object_mut().unwrap();
+    let v = value.trim();
+    if v.is_empty() {
+        obj.remove("type_spec_base");
+    } else {
+        obj.insert(
+            "type_spec_base".to_string(),
+            serde_json::Value::String(v.to_string()),
+        );
+    }
+    a.updated_at = Utc::now();
+}
+
+/// Platform listing-setup fields editable on the asset — the parent
+/// store each marketplace listing inherits when its form seeds. Only
+/// fields that cannot be derived from the asset itself are listed:
+/// brand/category/condition/materials/bullets/keywords/item-type values
+/// already autofill from the Type & Build specs, shared info and asset
+/// condition inside each marketplace's own settings, so repeating them
+/// here would just duplicate that data. Field keys match the
+/// `MarketplaceListing` members.
+pub(crate) const PLATFORM_SETUP_FIELDS: &[(&str, &str, &[(&str, &str)])] = &[
+    ("Red", "RED — LISTING SETUP", &[("red_tier", "TIER")]),
+    (
+        "Amazon",
+        "AMAZON — LISTING SETUP",
+        &[("amz_asin", "ASIN / UPC"), ("amz_fulfillment", "FULFILLMENT")],
+    ),
+    (
+        "Etsy",
+        "ETSY — LISTING SETUP",
+        &[
+            ("etsy_who_made", "WHO MADE"),
+            ("etsy_when_made", "WHEN MADE"),
+            ("etsy_personalization", "PERSONALIZATION"),
+        ],
+    ),
+    (
+        "Gumtree",
+        "GUMTREE — LISTING SETUP",
+        &[("gumtree_seller", "SELLER TYPE")],
+    ),
+];
+
+/// Read one platform-setup value from the asset parent store —
+/// `metadata["listing_platform_setup"][platform][field]`. Only fields in
+/// `PLATFORM_SETUP_FIELDS` may act as parents, so stale keys left behind
+/// by removed fields can't keep overriding listing seeds invisibly.
+pub(crate) fn asset_platform_setup(a: &Asset, mp_key: &str, field: &str) -> String {
+    let known = PLATFORM_SETUP_FIELDS
+        .iter()
+        .any(|(mp, _, fs)| *mp == mp_key && fs.iter().any(|(k, _)| *k == field));
+    if !known {
+        return String::new();
+    }
+    a.metadata
+        .get("listing_platform_setup")
+        .and_then(|p| p.get(mp_key))
+        .and_then(|f| f.get(field))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+/// All platform-setup groups for the asset grid — (platform key, section
+/// label, [(field key, label, stored value)]). Every defined field is
+/// listed so the full setup surface is visible even before values exist.
+pub(crate) fn asset_platform_setup_rows(
+    a: &Asset,
+) -> Vec<(&'static str, &'static str, Vec<(&'static str, &'static str, String)>)> {
+    PLATFORM_SETUP_FIELDS
+        .iter()
+        .map(|(mp, label, fields)| {
+            (
+                *mp,
+                *label,
+                fields
+                    .iter()
+                    .map(|(k, l)| (*k, *l, asset_platform_setup(a, mp, k)))
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+/// Persist one platform-setup edit on the asset parent store. Empty
+/// values remove the key so unset fields stay absent.
+pub(crate) fn set_asset_platform_setup(
+    s: &mut AppStore,
+    asset_id: Uuid,
+    mp_key: &str,
+    field: &str,
+    value: String,
+) {
+    let Some(a) = find_asset_mut(s, asset_id) else {
+        return;
+    };
+    if !a.metadata.is_object() {
+        a.metadata = serde_json::json!({});
+    }
+    let obj = a.metadata.as_object_mut().unwrap();
+    let root = obj
+        .entry("listing_platform_setup".to_string())
+        .or_insert_with(|| serde_json::json!({}));
+    if !root.is_object() {
+        *root = serde_json::json!({});
+    }
+    let platform = root
+        .as_object_mut()
+        .unwrap()
+        .entry(mp_key.to_string())
+        .or_insert_with(|| serde_json::json!({}));
+    if !platform.is_object() {
+        *platform = serde_json::json!({});
+    }
+    let m = platform.as_object_mut().unwrap();
+    let v = value.trim().to_string();
+    if v.is_empty() {
+        m.remove(field);
+    } else {
+        m.insert(field.to_string(), serde_json::Value::String(v));
+    }
+    a.updated_at = Utc::now();
+}
+
+/// Read one Type & Build spec value. Shared-backed keys (brand, model,
+/// size, colour, material and their aliases) resolve against
+/// `metadata["listing_shared"]` so there is a single store per datum.
+pub(crate) fn asset_type_spec(a: &Asset, key: &str) -> String {
+    if let Some(sf) = spec_shared_field(key) {
+        return a
+            .metadata
+            .get("listing_shared")
+            .and_then(|m| m.get(sf))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+    }
+    a.metadata
+        .get("type_specs")
+        .and_then(|t| t.get(key))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string()
+}
+
+/// (key, label, value) rows for every spec field the asset's Type & Build
+/// declares — the single source for the asset grid, listing form and
+/// marketplace autofill.
+pub(crate) fn asset_type_specs(a: &Asset) -> Vec<(&'static str, &'static str, String)> {
+    type_spec_fields(a)
+        .into_iter()
+        .map(|(k, l)| (k, l, asset_type_spec(a, k)))
+        .collect()
+}
+
+/// Persist one spec edit. Shared-backed keys write into
+/// `metadata["listing_shared"]` (the single store for that datum); all
+/// other keys write into `metadata["type_specs"]`.
+pub(crate) fn set_asset_type_spec(s: &mut AppStore, asset_id: Uuid, key: &str, value: String) {
+    let Some(a) = find_asset_mut(s, asset_id) else {
+        return;
+    };
+    if !a.metadata.is_object() {
+        a.metadata = serde_json::json!({});
+    }
+    let v = value.trim().to_string();
+    if let Some(sf) = spec_shared_field(key) {
+        let obj = a.metadata.as_object_mut().unwrap();
+        let shared = obj
+            .entry("listing_shared".to_string())
+            .or_insert_with(|| serde_json::json!({}));
+        if let Some(m) = shared.as_object_mut() {
+            if v.is_empty() {
+                m.remove(sf);
+            } else {
+                m.insert(sf.to_string(), serde_json::Value::String(v));
+            }
+        }
+        a.updated_at = Utc::now();
+        return;
+    }
+    let obj = a.metadata.as_object_mut().unwrap();
+    let specs = obj
+        .entry("type_specs".to_string())
+        .or_insert_with(|| serde_json::json!({}));
+    if let Some(m) = specs.as_object_mut() {
+        if v.is_empty() {
+            m.remove(key);
+        } else {
+            m.insert(key.to_string(), serde_json::Value::String(v));
+        }
+    }
+    a.updated_at = Utc::now();
 }
 
 /// One comment on a marketplace listing — stored inside the listing's
@@ -2199,12 +3061,188 @@ pub(crate) struct MarketplaceListing {
     /// Price the listing sold for (buy-now amount or winning bid).
     #[serde(default)]
     pub(crate) sale_price: f64,
+    // ── Platform-specific posting fields ──────────────────────────────
+    // Each marketplace only exposes the contents that platform needs for
+    // an accurate posting. All are seeded from the asset's Type & Build
+    // specs by `seed_platform_fields` and stay editable per listing.
+    /// Red Marketplace placement tier — "standard" | "featured" | "urgent".
+    #[serde(default)]
+    pub(crate) red_tier: String,
+    /// Amazon listing fields.
+    #[serde(default)]
+    pub(crate) amz_asin: String,
+    #[serde(default)]
+    pub(crate) amz_brand: String,
+    #[serde(default)]
+    pub(crate) amz_item_type: String,
+    #[serde(default)]
+    pub(crate) amz_bullets: String,
+    #[serde(default)]
+    pub(crate) amz_keywords: String,
+    /// "new" | "used" | "refurbished" | "collectible"
+    #[serde(default)]
+    pub(crate) amz_condition: String,
+    /// "fba" | "fbm"
+    #[serde(default)]
+    pub(crate) amz_fulfillment: String,
+    #[serde(default)]
+    pub(crate) amz_origin: String,
+    /// Etsy listing fields.
+    /// "physical" | "digital" | "download"
+    #[serde(default)]
+    pub(crate) etsy_listing_type: String,
+    #[serde(default)]
+    pub(crate) etsy_taxonomy: String,
+    #[serde(default)]
+    pub(crate) etsy_materials: String,
+    /// "i_made" | "someone_else" | "collective"
+    #[serde(default)]
+    pub(crate) etsy_who_made: String,
+    /// "2020_2026" | "made_to_order" | "2010_2019" | "2005_2009" | "before_2005" | "unknown"
+    #[serde(default)]
+    pub(crate) etsy_when_made: String,
+    #[serde(default)]
+    pub(crate) etsy_personalization: String,
+    /// Kogan listing fields.
+    #[serde(default)]
+    pub(crate) kogan_category: String,
+    #[serde(default)]
+    pub(crate) kogan_brand: String,
+    /// "new" | "used" | "refurbished"
+    #[serde(default)]
+    pub(crate) kogan_condition: String,
+    /// Gumtree ad fields.
+    #[serde(default)]
+    pub(crate) gumtree_category: String,
+    /// "new" | "excellent" | "good" | "fair" | "poor"
+    #[serde(default)]
+    pub(crate) gumtree_condition: String,
+    /// "private" | "dealer"
+    #[serde(default)]
+    pub(crate) gumtree_seller: String,
+    /// Facebook Marketplace fields.
+    #[serde(default)]
+    pub(crate) fb_category: String,
+    /// "new" | "like_new" | "good" | "fair" | "poor"
+    #[serde(default)]
+    pub(crate) fb_condition: String,
+}
+
+/// Best-fit category for a marketplace's own taxonomy, derived from the
+/// asset's Type & Build. Facebook and Gumtree use their own top-level
+/// buckets; every other platform keeps the shared "Type — Subtype" label.
+fn platform_category(a: &Asset, mp_key: &str, base: &str) -> String {
+    // The spec base override decides the platform taxonomy too — a Custom
+    // "testestate" based on Real Estate lists under Housing, not Other.
+    let (eff_ty, eff_sub) = effective_spec_base(a);
+    let sub = eff_sub.to_lowercase();
+    let is_electronic =
+        sub.contains("electronic") || sub.contains("computer") || sub.contains("phone");
+    let is_furniture = sub.contains("furniture");
+    let (fb, gum) = match eff_ty {
+        AssetType::RealEstate => ("Housing", "Property"),
+        AssetType::Vehicle => ("Vehicles", "Cars & vehicles"),
+        AssetType::Equipment if is_electronic => ("Electronics", "Electronics"),
+        AssetType::Equipment if is_furniture => ("Furniture", "Furniture"),
+        AssetType::Equipment => ("Tools", "Tools & equipment"),
+        AssetType::Furniture => ("Furniture", "Furniture"),
+        AssetType::Clothing => ("Clothing & accessories", "Clothing"),
+        AssetType::Jewelry => ("Jewelry & watches", "Jewelry"),
+        AssetType::Collectibles => ("Collectibles", "Collectibles"),
+        AssetType::Media => ("Books, movies & music", "Books & media"),
+        AssetType::ToysAndGames => ("Toys & games", "Toys & games"),
+        AssetType::SportingGoods => ("Sporting goods", "Sporting goods"),
+        AssetType::MusicalInstruments => ("Musical instruments", "Musical instruments"),
+        AssetType::Baby => ("Baby & kids", "Baby & kids"),
+        AssetType::Pet => ("Pet supplies", "Pets"),
+        AssetType::Electronics => ("Electronics", "Electronics"),
+        AssetType::AutoParts => ("Auto parts", "Auto parts"),
+        _ => ("Other", "Other"),
+    };
+    match mp_key {
+        "FacebookMarketplace" => fb.to_string(),
+        "Gumtree" => gum.to_string(),
+        _ => base.to_string(),
+    }
+}
+
+/// Condition value on each platform's own scale, mapped from the asset's
+/// Type & Build condition status. Empty for platforms with no separate
+/// condition field (Red, eBay, Etsy).
+fn platform_condition(a: &Asset, mp_key: &str) -> String {
+    let cs = &a.condition_status;
+    match mp_key {
+        // Facebook Marketplace: New / Like New / Good / Fair / Poor.
+        "FacebookMarketplace" => match cs {
+            ConditionStatus::New => "new",
+            ConditionStatus::Excellent => "like_new",
+            ConditionStatus::Good => "good",
+            ConditionStatus::Fair => "fair",
+            _ => "poor",
+        },
+        // Gumtree: New / Excellent / Good / Fair / Poor.
+        "Gumtree" => match cs {
+            ConditionStatus::New => "new",
+            ConditionStatus::Excellent => "excellent",
+            ConditionStatus::Good => "good",
+            ConditionStatus::Fair => "fair",
+            _ => "poor",
+        },
+        // Amazon & Kogan: New / Used / Refurbished.
+        "Amazon" | "Kogan" => {
+            if matches!(cs, ConditionStatus::New) {
+                "new"
+            } else {
+                "used"
+            }
+        }
+        _ => "",
+    }
+    .to_string()
+}
+
+/// Manufacturer-ish value for platform brand fields — the shared Sales
+/// profile brand wins, then the asset's own Type & Build make/brand spec.
+fn platform_brand(a: &Asset, shared: &SharedListingInfo) -> String {
+    if !shared.brand.trim().is_empty() {
+        return shared.brand.trim().to_string();
+    }
+    for key in ["brand", "make"] {
+        let v = asset_type_spec(a, key);
+        if !v.trim().is_empty() {
+            return v;
+        }
+    }
+    String::new()
+}
+
+/// Amazon-style bullet points seeded from the Type & Build spec sheet —
+/// one "Label: value" line per populated spec, editable afterwards.
+/// Shared-backed keys are skipped (already covered by shared fields).
+fn platform_bullets(a: &Asset) -> String {
+    type_spec_fields(a)
+        .iter()
+        .filter(|(k, _)| spec_shared_field(k).is_none())
+        .filter_map(|(k, l)| {
+            let v = asset_type_spec(a, k);
+            let v = v.trim();
+            (!v.is_empty()).then(|| format!("{}: {}", l, v))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 impl MarketplaceListing {
     /// Auto-fill every feasible field from the asset's contents and the
     /// shared Sales profile (single data point sent to every store).
-    fn from_asset(a: &Asset, sales: &SalesProfile, shared: &SharedListingInfo) -> Self {
+    /// `mp_key` selects which marketplace's posting fields get seeded so
+    /// each store receives only the contents it needs.
+    pub(crate) fn from_asset(
+        a: &Asset,
+        sales: &SalesProfile,
+        shared: &SharedListingInfo,
+        mp_key: &str,
+    ) -> Self {
         // Shared sales price wins; otherwise fall back to asset values.
         let price = if !sales.price.trim().is_empty() {
             sales.price.trim().to_string()
@@ -2232,7 +3270,7 @@ impl MarketplaceListing {
                 (!c.is_empty()).then(|| c.to_string())
             })
             .unwrap_or_default();
-        let photos: Vec<String> = a.images.iter().take(12).cloned().collect();
+        let photos: Vec<String> = asset_listing_photo_urls(a).into_iter().take(12).collect();
         let asset_condition = a.condition_status.as_str().to_string();
         // Same status line the asset row shows: "Label: value, …"
         let asset_status = a
@@ -2296,10 +3334,22 @@ impl MarketplaceListing {
             } else {
                 d
             };
-            if shared_lines.is_empty() {
+            // Type & Build-governed spec lines (beds/baths for property,
+            // serial/hours for machinery…) — listings carry the same
+            // details the asset declares. Shared-backed keys are skipped:
+            // the shared lines above already carry that single store.
+            let mut extra = shared_lines;
+            extra.extend(type_spec_fields(a).into_iter().filter(|(k, _)| {
+                spec_shared_field(k).is_none()
+            }).filter_map(|(k, l)| {
+                let v = asset_type_spec(a, k);
+                let v = v.trim();
+                (!v.is_empty()).then(|| format!("{}: {}", l, v))
+            }));
+            if extra.is_empty() {
                 base
             } else {
-                format!("{}\n\n{}", base, shared_lines.join("\n"))
+                format!("{}\n\n{}", base, extra.join("\n"))
             }
         };
         let condition = if !sales.condition.trim().is_empty() {
@@ -2312,7 +3362,7 @@ impl MarketplaceListing {
         } else {
             a.tags.clone()
         };
-        Self {
+        let mut l = Self {
             title: a.name.clone(),
             description,
             price: price.clone(),
@@ -2364,9 +3414,11 @@ impl MarketplaceListing {
             promote_percent: String::new(),
             category,
             sku,
-            docs: a.documents.iter().map(|d| d.name.clone()).collect(),
+            // Docs/photos come from the asset-level tap-and-hold selection —
+            // listings pick up whatever is flagged on the asset.
+            docs: asset_listing_doc_names(a),
             photo_count: a.images.len(),
-            doc_count: a.documents.len(),
+            doc_count: a.documents.iter().filter(|d| d.listing_enabled).count(),
             tags,
             status: "draft".to_string(),
             saved_at: String::new(),
@@ -2376,6 +3428,105 @@ impl MarketplaceListing {
             sold_to: String::new(),
             sold_at: String::new(),
             sale_price: 0.0,
+            ..Default::default()
+        };
+        // Platform-specific posting fields — each store only receives the
+        // contents that platform needs for an accurate listing.
+        l.seed_platform_fields(a, mp_key, shared);
+        l
+    }
+
+    /// Fill the platform-specific posting fields for `mp_key`, derived
+    /// from the asset's Type & Build specs so every store's listing is
+    /// accurate to what that platform asks for. Fields stay editable per
+    /// listing after seeding.
+    fn seed_platform_fields(
+        &mut self,
+        a: &Asset,
+        mp_key: &str,
+        shared: &SharedListingInfo,
+    ) {
+        self.platform_fields_inner(a, mp_key, shared, false);
+    }
+
+    /// Backfill platform fields on a listing saved before they existed —
+    /// only empty fields are filled so deliberate edits are preserved.
+    pub(crate) fn fill_platform_gaps(
+        &mut self,
+        a: &Asset,
+        mp_key: &str,
+        shared: &SharedListingInfo,
+    ) {
+        self.platform_fields_inner(a, mp_key, shared, true);
+    }
+
+    fn platform_fields_inner(
+        &mut self,
+        a: &Asset,
+        mp_key: &str,
+        shared: &SharedListingInfo,
+        only_empty: bool,
+    ) {
+        macro_rules! set {
+            ($field:ident, $val:expr) => {
+                // The asset's platform-setup parent store wins over the
+                // computed default — values filled once on the asset are
+                // what every marketplace listing inherits.
+                let parent = asset_platform_setup(a, mp_key, stringify!($field));
+                let seeded = if parent.is_empty() { $val } else { parent };
+                if !only_empty || self.$field.is_empty() {
+                    self.$field = seeded;
+                }
+            };
+        }
+        let brand = platform_brand(a, shared);
+        let base = self.category.clone();
+        match mp_key {
+            "Red" => {
+                set!(red_tier, "standard".to_string());
+            }
+            "Amazon" => {
+                set!(amz_asin, String::new());
+                set!(amz_brand, brand);
+                set!(amz_item_type, base);
+                set!(amz_bullets, platform_bullets(a));
+                set!(amz_keywords, self.tags.join(", "));
+                set!(amz_condition, platform_condition(a, mp_key));
+                set!(amz_fulfillment, "fbm".to_string());
+                set!(amz_origin, asset_type_spec(a, "origin"));
+            }
+            "Etsy" => {
+                let (eff_ty, _) = effective_spec_base(a);
+                set!(etsy_listing_type, match eff_ty {
+                    AssetType::Digital | AssetType::IntellectualProperty => "digital",
+                    _ => "physical",
+                }
+                .to_string());
+                set!(etsy_taxonomy, base);
+                set!(etsy_materials, if !shared.material.trim().is_empty() {
+                    shared.material.trim().to_string()
+                } else {
+                    asset_type_spec(a, "material")
+                });
+                set!(etsy_who_made, "i_made".to_string());
+                set!(etsy_when_made, "2020_2026".to_string());
+                set!(etsy_personalization, String::new());
+            }
+            "Kogan" => {
+                set!(kogan_category, base);
+                set!(kogan_brand, brand);
+                set!(kogan_condition, platform_condition(a, mp_key));
+            }
+            "Gumtree" => {
+                set!(gumtree_category, platform_category(a, mp_key, &self.category.clone()));
+                set!(gumtree_condition, platform_condition(a, mp_key));
+                set!(gumtree_seller, "private".to_string());
+            }
+            "FacebookMarketplace" => {
+                set!(fb_category, platform_category(a, mp_key, &self.category.clone()));
+                set!(fb_condition, platform_condition(a, mp_key));
+            }
+            _ => {}
         }
     }
 
@@ -2470,7 +3621,7 @@ fn find_asset_metadata(s: &AppStore, asset_id: Uuid) -> Option<serde_json::Value
     None
 }
 
-fn find_asset_mut(s: &mut AppStore, asset_id: Uuid) -> Option<&mut Asset> {
+pub(crate) fn find_asset_mut(s: &mut AppStore, asset_id: Uuid) -> Option<&mut Asset> {
     for p in s.portfolios.iter_mut() {
         if let Some(a) = p.assets.iter_mut().find(|a| a.id == asset_id) {
             return Some(a);
@@ -2484,7 +3635,7 @@ fn find_asset_mut(s: &mut AppStore, asset_id: Uuid) -> Option<&mut Asset> {
     None
 }
 
-fn load_marketplace_listing(
+pub(crate) fn load_marketplace_listing(
     s: &AppStore,
     asset_id: Uuid,
     mp_key: &str,
@@ -2541,22 +3692,232 @@ fn save_marketplace_listing(
 /// (marketplace listings, sales profiles, …) reach the server store.
 /// `app_store.update` only mutates in-memory state — without this the
 /// listing would vanish on the next reload.
+/// Update one editable field on the asset's master (Red) marketplace
+/// listing — used by the inline cells in the asset info grid. Creates a
+/// draft from the asset when no Red listing exists yet, and refreshes the
+/// tap-and-hold docs/photos selection like the full form's save does.
+pub(crate) fn update_master_listing_field(
+    s: &mut AppStore,
+    asset_id: Uuid,
+    field: &str,
+    value: String,
+) {
+    let mut l = load_marketplace_listing(s, asset_id, "Red").unwrap_or_else(|| {
+        find_asset_in_store(s, asset_id)
+            .map(|a| {
+                let sales = load_sales_profile(s, asset_id);
+                let shared = load_shared_info(s, asset_id);
+                MarketplaceListing::from_asset(&a, &sales, &shared, "Red")
+            })
+            .unwrap_or_default()
+    });
+    match field {
+        "title" => l.title = value,
+        "price" => l.price = value,
+        "condition" => l.condition = value,
+        "location" => l.location = value,
+        "description" => l.description = value,
+        _ => return,
+    }
+    if let Some(a) = find_asset_in_store(s, asset_id) {
+        l.docs = asset_listing_doc_names(&a);
+        l.doc_count = l.docs.len();
+        l.photos = asset_listing_photo_urls(&a).into_iter().take(12).collect();
+        l.photo_count = a.images.len();
+    }
+    l.saved_at = Utc::now().to_rfc3339();
+    save_marketplace_listing(s, asset_id, "Red", &l);
+}
+
 fn persist_asset_portfolio(app_store: RwSignal<AppStore>, asset_id: Uuid) {
-    let p = app_store
-        .get()
-        .portfolios
-        .iter()
-        .find(|p| {
-            p.assets.iter().any(|a| a.id == asset_id)
-                || p.asset_groups
-                    .iter()
-                    .any(|g| g.assets.iter().any(|a| a.id == asset_id))
-        })
-        .cloned();
-    if let Some(p) = p {
-        leptos::task::spawn_local(async move {
-            let _ = crate::server::save_portfolio(p).await;
+    if let Some(pid) = app_store.get().portfolios.iter().find_map(|p| {
+        (p.assets.iter().any(|a| a.id == asset_id)
+            || p.asset_groups
+                .iter()
+                .any(|g| g.assets.iter().any(|a| a.id == asset_id)))
+        .then_some(p.id)
+    }) {
+        schedule_portfolio_save(app_store, pid);
+    }
+}
+
+/// One bid flattened across every marketplace listing for an asset —
+/// powers the consolidated Bids panel in the Marketplace section.
+#[derive(Clone, PartialEq)]
+pub(crate) struct AggregatedBid {
+    mp_key: &'static str,
+    mp_label: &'static str,
+    bidder: String,
+    amount: f64,
+    at: String,
+    state: String,
+}
+
+/// Collate bids from every marketplace listing (Red, eBay, Gumtree,
+/// Facebook…) into a single newest-first list.
+pub(crate) fn aggregate_asset_bids(s: &AppStore, asset_id: Uuid) -> Vec<AggregatedBid> {
+    let mut out = Vec::new();
+    for def in MARKETPLACES {
+        if let Some(l) = load_marketplace_listing(s, asset_id, def.key) {
+            for b in &l.bids {
+                out.push(AggregatedBid {
+                    mp_key: def.key,
+                    mp_label: def.label,
+                    bidder: b.bidder.clone(),
+                    amount: b.amount,
+                    at: b.at.clone(),
+                    state: b.state.clone(),
+                });
+            }
+        }
+    }
+    out.sort_by(|a, b| b.at.cmp(&a.at));
+    out
+}
+
+/// Highest active bid across every marketplace listing for an asset plus
+/// the platforms those bids sit on — powers the asset grid's BID PRICE cell.
+pub(crate) fn asset_bid_summary(s: &AppStore, asset_id: Uuid) -> Option<(f64, Vec<&'static str>)> {
+    let mut high = 0.0_f64;
+    let mut platforms: Vec<&'static str> = Vec::new();
+    for def in MARKETPLACES {
+        if let Some(l) = load_marketplace_listing(s, asset_id, def.key) {
+            let mut mp_active = false;
+            for b in &l.bids {
+                if b.state == "active" {
+                    mp_active = true;
+                    if b.amount > high {
+                        high = b.amount;
+                    }
+                }
+            }
+            if mp_active && !platforms.contains(&def.label) {
+                platforms.push(def.label);
+            }
+        }
+    }
+    if high > 0.0 { Some((high, platforms)) } else { None }
+}
+
+/// Consolidated bidding controls — every bid across all of the asset's
+/// marketplace listings in one live view, plus a record form that writes
+/// to the chosen platform. Reactive on the store, so bids placed on any
+/// card update this panel (and vice versa) instantly.
+#[component]
+fn AssetBidsPanel(asset_id: Uuid, can_link: bool) -> impl IntoView {
+    let app_store = use_app_store();
+    let all_bids = Memo::new(move |_| app_store.with(|s| aggregate_asset_bids(s, asset_id)));
+    let (bid_mp, set_bid_mp) = signal("Red".to_string());
+    let (bid_bidder, set_bid_bidder) = signal(String::new());
+    let (bid_amount, set_bid_amount) = signal(String::new());
+    let (bid_msg, set_bid_msg) = signal(Option::<String>::None);
+
+    let summary = move || {
+        let bids = all_bids.get();
+        let active = bids.iter().filter(|b| b.state == "active").count();
+        let high = bids.iter().map(|b| b.amount).fold(0.0_f64, f64::max);
+        let platforms = bids.iter().map(|b| b.mp_key).collect::<HashSet<_>>().len();
+        if bids.is_empty() {
+            "No bids yet".to_string()
+        } else {
+            format!(
+                "{} bid{} · {} active · high ${:.2} · {} platform{}",
+                bids.len(),
+                if bids.len() == 1 { "" } else { "s" },
+                active,
+                high,
+                platforms,
+                if platforms == 1 { "" } else { "s" }
+            )
+        }
+    };
+
+    let record_bid = move |_| {
+        let mp = bid_mp.get();
+        let bidder = bid_bidder.get().trim().to_string();
+        if bidder.is_empty() {
+            set_bid_msg.set(Some("Bidder name required".to_string()));
+            return;
+        }
+        let amount: f64 = bid_amount.get().trim().parse().unwrap_or(0.0);
+        if amount <= 0.0 {
+            set_bid_msg.set(Some("Enter a bid amount".to_string()));
+            return;
+        }
+        let mut placed = false;
+        app_store.update(|s| {
+            let mut l = load_marketplace_listing(s, asset_id, &mp)
+                .or_else(|| {
+                    find_asset_in_store(s, asset_id).map(|a| {
+                        let sales = load_sales_profile(s, asset_id);
+                        let shared = load_shared_info(s, asset_id);
+                        MarketplaceListing::from_asset(&a, &sales, &shared, &mp)
+                    })
+                })
+                .unwrap_or_default();
+            if l.place_bid(bidder.clone(), None, amount) {
+                l.saved_at = Utc::now().to_rfc3339();
+                save_marketplace_listing(s, asset_id, &mp, &l);
+                placed = true;
+            }
         });
+        persist_asset_portfolio(app_store, asset_id);
+        if placed {
+            set_bid_bidder.set(String::new());
+            set_bid_amount.set(String::new());
+            set_bid_msg.set(Some(format!("Bid recorded on {}", marketplace_display_label(&mp))));
+        } else {
+            set_bid_msg.set(Some("Bid rejected — must beat the current high bid".to_string()));
+        }
+    };
+
+    view! {
+        <div class="mp-bids-panel">
+            <div class="mp-bids-head">
+                <span class="mp-bids-title">"⇅ BIDS — ALL PLATFORMS"</span>
+                <span class="mp-bids-summary">{move || summary()}</span>
+            </div>
+            {move || {
+                let bids = all_bids.get();
+                if bids.is_empty() {
+                    view! { <p class="mp-hint">"No bids yet across any marketplace — record one below or from a marketplace card."</p> }.into_any()
+                } else {
+                    view! {
+                        <div class="mp-bid-list mp-bid-list-all">
+                            {bids.iter().take(8).map(|b| view! {
+                                <div class="mp-bid-row" class:mp-bid-active={b.state == "active"}>
+                                    <span class="mp-bid-amount">{format!("${:.2}", b.amount)}</span>
+                                    <span class="mp-bid-who">{b.bidder.clone()}</span>
+                                    <span class="mp-bid-mp" title={b.mp_key}>{b.mp_label}</span>
+                                    <span class="mp-bid-state">{b.state.clone()}</span>
+                                </div>
+                            }).collect::<Vec<_>>()}
+                        </div>
+                    }.into_any()
+                }
+            }}
+            {move || if !can_link { ().into_any() } else {
+                view! {
+                    <div class="mp-bid-form mp-bid-form-all">
+                        <select class="login-input mp-bid-select" aria-label="Marketplace"
+                            prop:value=move || bid_mp.get()
+                            on:change=move |ev| set_bid_mp.set(event_target_value(&ev))>
+                            {MARKETPLACES.iter().map(|d| view! {
+                                <option value={d.key}>{d.label}</option>
+                            }).collect::<Vec<_>>()}
+                        </select>
+                        <input class="login-input" type="text" placeholder="Bidder name" aria-label="Bidder name"
+                            prop:value=move || bid_bidder.get()
+                            on:input=move |ev| set_bid_bidder.set(event_target_value(&ev)) />
+                        <input class="login-input" type="text" placeholder="Amount" aria-label="Bid amount"
+                            prop:value=move || bid_amount.get()
+                            on:input=move |ev| set_bid_amount.set(event_target_value(&ev)) />
+                        <button type="button" class="pf-small-btn" on:click=record_bid>"Record bid"</button>
+                    </div>
+                    {move || bid_msg.get().map(|m| view! { <p class="mp-hint">{m}</p> }.into_any()).unwrap_or_else(|| ().into_any())}
+                }.into_any()
+            }}
+        </div>
     }
 }
 
@@ -2568,6 +3929,8 @@ fn MarketplaceCard(
     asset_name: String,
     portfolio_id: Option<Uuid>,
     can_link: bool,
+    show_ops: bool,
+    show_setup: bool,
 ) -> impl IntoView {
     let app_store = use_app_store();
     let messenger_store = use_messenger_store();
@@ -2650,6 +4013,30 @@ fn MarketplaceCard(
                 "handling_time" => fm.handling_time = buf.clone(),
                 "returns_policy" => fm.returns_policy = buf.clone(),
                 "promote_percent" => fm.promote_percent = buf.clone(),
+                // Platform-specific posting fields.
+                "red_tier" => fm.red_tier = buf.clone(),
+                "amz_asin" => fm.amz_asin = buf.clone(),
+                "amz_brand" => fm.amz_brand = buf.clone(),
+                "amz_item_type" => fm.amz_item_type = buf.clone(),
+                "amz_bullets" => fm.amz_bullets = buf.clone(),
+                "amz_keywords" => fm.amz_keywords = buf.clone(),
+                "amz_condition" => fm.amz_condition = buf.clone(),
+                "amz_fulfillment" => fm.amz_fulfillment = buf.clone(),
+                "amz_origin" => fm.amz_origin = buf.clone(),
+                "etsy_listing_type" => fm.etsy_listing_type = buf.clone(),
+                "etsy_taxonomy" => fm.etsy_taxonomy = buf.clone(),
+                "etsy_materials" => fm.etsy_materials = buf.clone(),
+                "etsy_who_made" => fm.etsy_who_made = buf.clone(),
+                "etsy_when_made" => fm.etsy_when_made = buf.clone(),
+                "etsy_personalization" => fm.etsy_personalization = buf.clone(),
+                "kogan_category" => fm.kogan_category = buf.clone(),
+                "kogan_brand" => fm.kogan_brand = buf.clone(),
+                "kogan_condition" => fm.kogan_condition = buf.clone(),
+                "gumtree_category" => fm.gumtree_category = buf.clone(),
+                "gumtree_condition" => fm.gumtree_condition = buf.clone(),
+                "gumtree_seller" => fm.gumtree_seller = buf.clone(),
+                "fb_category" => fm.fb_category = buf.clone(),
+                "fb_condition" => fm.fb_condition = buf.clone(),
                 _ => {}
             });
         }
@@ -2673,6 +4060,20 @@ fn MarketplaceCard(
                     "sh_notes" => sh.notes = buf.clone(),
                     _ => {}
                 });
+            }
+        }
+        // Type & Build spec fields persist on the asset itself, not the
+        // listing — every marketplace picks them up via autofill.
+        if let Some(field) = edit_field.get_untracked() {
+            let buf = edit_buf.get_untracked();
+            let is_spec = app_store.with(|s| {
+                find_asset_in_store(s, asset_id)
+                    .map(|a| type_spec_fields(&a).iter().any(|(k, _)| *k == field))
+                    .unwrap_or(false)
+            });
+            if is_spec {
+                app_store.update(|s| set_asset_type_spec(s, asset_id, field, buf));
+                persist_asset_portfolio(app_store, asset_id);
             }
         }
         set_edit_field.set(None);
@@ -2721,6 +4122,30 @@ fn MarketplaceCard(
             "handling_time" => form.get_untracked().handling_time,
             "returns_policy" => form.get_untracked().returns_policy,
             "promote_percent" => form.get_untracked().promote_percent,
+            // Platform-specific posting fields.
+            "red_tier" => form.get_untracked().red_tier,
+            "amz_asin" => form.get_untracked().amz_asin,
+            "amz_brand" => form.get_untracked().amz_brand,
+            "amz_item_type" => form.get_untracked().amz_item_type,
+            "amz_bullets" => form.get_untracked().amz_bullets,
+            "amz_keywords" => form.get_untracked().amz_keywords,
+            "amz_condition" => form.get_untracked().amz_condition,
+            "amz_fulfillment" => form.get_untracked().amz_fulfillment,
+            "amz_origin" => form.get_untracked().amz_origin,
+            "etsy_listing_type" => form.get_untracked().etsy_listing_type,
+            "etsy_taxonomy" => form.get_untracked().etsy_taxonomy,
+            "etsy_materials" => form.get_untracked().etsy_materials,
+            "etsy_who_made" => form.get_untracked().etsy_who_made,
+            "etsy_when_made" => form.get_untracked().etsy_when_made,
+            "etsy_personalization" => form.get_untracked().etsy_personalization,
+            "kogan_category" => form.get_untracked().kogan_category,
+            "kogan_brand" => form.get_untracked().kogan_brand,
+            "kogan_condition" => form.get_untracked().kogan_condition,
+            "gumtree_category" => form.get_untracked().gumtree_category,
+            "gumtree_condition" => form.get_untracked().gumtree_condition,
+            "gumtree_seller" => form.get_untracked().gumtree_seller,
+            "fb_category" => form.get_untracked().fb_category,
+            "fb_condition" => form.get_untracked().fb_condition,
             "sh_brand" => shared.get_untracked().brand,
             "sh_model" => shared.get_untracked().model,
             "sh_size" => shared.get_untracked().size,
@@ -2735,7 +4160,13 @@ fn MarketplaceCard(
             "sh_ad_type" => shared.get_untracked().ad_type,
             "sh_quantity" => shared.get_untracked().quantity,
             "sh_notes" => shared.get_untracked().notes,
-            _ => String::new(),
+            // Type & Build spec fields read from the asset's own metadata.
+            _ => app_store
+                .with(|s| {
+                    find_asset_in_store(s, asset_id)
+                        .map(|a| asset_type_spec(&a, field))
+                        .unwrap_or_default()
+                }),
         };
         set_edit_buf.set(current);
         set_edit_field.set(Some(field));
@@ -2747,8 +4178,9 @@ fn MarketplaceCard(
                             field: &'static str,
                             value: String|
      -> AnyView {
+        let wrap = matches!(field, "description" | "asset_status" | "tags" | "sh_delivery" | "sh_notes" | "delivery_info");
         view! {
-            <div class="mp-af-row">
+            <div class="mp-af-row" class:mp-af-wrap=wrap>
                 <span class="mp-af-label">{label}</span>
                 {move || {
                     if edit_field.get() == Some(field) {
@@ -2820,6 +4252,96 @@ fn MarketplaceCard(
         .into_any()
     };
 
+    // Platform-specific posting fields — each marketplace card only shows
+    // the contents that platform needs for an accurate listing. Values are
+    // seeded from the asset's Type & Build specs and stay editable.
+    let platform_block = move |f: &MarketplaceListing| -> AnyView {
+        match mp_key {
+            "Red" => view! {
+                <div class="mp-af-section">"RED — PLACEMENT"</div>
+                {af_select_row("TIER", "red_tier", f.red_tier.clone(), &[
+                    ("standard", "Standard"),
+                    ("featured", "Featured"),
+                    ("urgent", "Urgent"),
+                ])}
+            }
+            .into_any(),
+            "Amazon" => view! {
+                <div class="mp-af-section">"AMAZON — LISTING DETAILS"</div>
+                {af_text_row("ASIN / UPC", "amz_asin", f.amz_asin.clone())}
+                {af_text_row("BRAND", "amz_brand", f.amz_brand.clone())}
+                {af_text_row("ITEM TYPE NAME", "amz_item_type", f.amz_item_type.clone())}
+                {af_select_row("CONDITION", "amz_condition", f.amz_condition.clone(), &[
+                    ("new", "New"), ("used", "Used"),
+                    ("refurbished", "Refurbished"), ("collectible", "Collectible"),
+                ])}
+                {af_select_row("FULFILLMENT", "amz_fulfillment", f.amz_fulfillment.clone(), &[
+                    ("fba", "Fulfilled by Amazon"), ("fbm", "Fulfilled by merchant"),
+                ])}
+                {af_text_row("COUNTRY OF ORIGIN", "amz_origin", f.amz_origin.clone())}
+                {af_text_row("SEARCH TERMS", "amz_keywords", f.amz_keywords.clone())}
+                {af_text_row("BULLET POINTS", "amz_bullets", f.amz_bullets.clone())}
+            }
+            .into_any(),
+            "Etsy" => view! {
+                <div class="mp-af-section">"ETSY — LISTING DETAILS"</div>
+                {af_select_row("LISTING TYPE", "etsy_listing_type", f.etsy_listing_type.clone(), &[
+                    ("physical", "Physical item"),
+                    ("digital", "Digital item"),
+                    ("download", "Instant download"),
+                ])}
+                {af_text_row("TAXONOMY", "etsy_taxonomy", f.etsy_taxonomy.clone())}
+                {af_text_row("MATERIALS", "etsy_materials", f.etsy_materials.clone())}
+                {af_select_row("WHO MADE", "etsy_who_made", f.etsy_who_made.clone(), &[
+                    ("i_made", "I made it"),
+                    ("someone_else", "Someone else made it"),
+                    ("collective", "A collective made it"),
+                ])}
+                {af_select_row("WHEN MADE", "etsy_when_made", f.etsy_when_made.clone(), &[
+                    ("2020_2026", "2020–2026"),
+                    ("made_to_order", "Made to order"),
+                    ("2010_2019", "2010–2019"),
+                    ("2005_2009", "2005–2009"),
+                    ("before_2005", "Before 2005"),
+                    ("unknown", "Unknown"),
+                ])}
+                {af_text_row("PERSONALIZATION", "etsy_personalization", f.etsy_personalization.clone())}
+            }
+            .into_any(),
+            "Kogan" => view! {
+                <div class="mp-af-section">"KOGAN — LISTING DETAILS"</div>
+                {af_text_row("CATEGORY", "kogan_category", f.kogan_category.clone())}
+                {af_text_row("BRAND", "kogan_brand", f.kogan_brand.clone())}
+                {af_select_row("CONDITION", "kogan_condition", f.kogan_condition.clone(), &[
+                    ("new", "New"), ("used", "Used"), ("refurbished", "Refurbished"),
+                ])}
+            }
+            .into_any(),
+            "Gumtree" => view! {
+                <div class="mp-af-section">"GUMTREE — AD DETAILS"</div>
+                {af_text_row("CATEGORY", "gumtree_category", f.gumtree_category.clone())}
+                {af_select_row("CONDITION", "gumtree_condition", f.gumtree_condition.clone(), &[
+                    ("new", "New"), ("excellent", "Excellent"), ("good", "Good"),
+                    ("fair", "Fair"), ("poor", "Poor"),
+                ])}
+                {af_select_row("SELLER TYPE", "gumtree_seller", f.gumtree_seller.clone(), &[
+                    ("private", "Private seller"), ("dealer", "Dealer"),
+                ])}
+            }
+            .into_any(),
+            "FacebookMarketplace" => view! {
+                <div class="mp-af-section">"FACEBOOK — LISTING DETAILS"</div>
+                {af_text_row("CATEGORY", "fb_category", f.fb_category.clone())}
+                {af_select_row("CONDITION", "fb_condition", f.fb_condition.clone(), &[
+                    ("new", "New"), ("like_new", "Like New"), ("good", "Good"),
+                    ("fair", "Fair"), ("poor", "Poor"),
+                ])}
+            }
+            .into_any(),
+            _ => ().into_any(),
+        }
+    };
+
     // Outside taps save+close the active row editor as a phantom click.
     let mp_edit_token: &'static str =
         Box::leak(format!("mp-edit-{}-{}", asset_id, mp_key).into_boxed_str());
@@ -2847,30 +4369,40 @@ fn MarketplaceCard(
         }
     });
 
-    // The asset's own documents — the listing picker chooses which of these
-    // are uploaded with the listing (stored as names in `form.docs`).
-    let asset_docs = Memo::new(move |_| app_store.with(|s| find_asset_doc_options(s, asset_id)));
+    // Media counts for the read-only listing summary — docs/photos are
+    // selected on the asset itself via tap-and-hold, not per listing.
+    let listing_media = Memo::new(move |_| {
+        app_store.with(|s| {
+            find_asset_in_store(s, asset_id)
+                .map(|a| {
+                    (
+                        a.documents.iter().filter(|d| d.listing_enabled).count(),
+                        asset_listing_photo_urls(&a).len(),
+                    )
+                })
+                .unwrap_or_default()
+        })
+    });
 
-    let toggle_doc = move |name: String| {
-        let all: Vec<String> = asset_docs
-            .get_untracked()
-            .iter()
-            .map(|d| d.1.clone())
-            .collect();
-        set_form.update(|fm| {
-            // Legacy listings stored only a count — materialize the full
-            // asset doc list first so one uncheck doesn't drop all of them.
-            if fm.docs.is_empty() && fm.doc_count > 0 && !all.is_empty() {
-                fm.docs = all;
-            }
-            if let Some(i) = fm.docs.iter().position(|d| *d == name) {
-                fm.docs.remove(i);
-            } else {
-                fm.docs.push(name);
-            }
-            fm.doc_count = fm.docs.len();
-        });
-    };
+    // Type & Build-governed spec rows for this asset — editable both in
+    // this listing form and in the asset's own detail grid. Shared-backed
+    // keys are hidden here: the SHARED section already edits that single
+    // store, so each datum appears exactly once.
+    let type_specs = Memo::new(move |_| {
+        app_store.with(|s| {
+            find_asset_in_store(s, asset_id).map(|a| {
+                let (ty_label, subtype) = spec_base_label(&a);
+                (
+                    ty_label,
+                    subtype,
+                    asset_type_specs(&a)
+                        .into_iter()
+                        .filter(|(k, _, _)| spec_shared_field(k).is_none())
+                        .collect::<Vec<_>>(),
+                )
+            })
+        })
+    });
 
     // Last saved draft/published listing for this marketplace (reactive).
     let listing_saved = Memo::new(move |_| {
@@ -3045,22 +4577,28 @@ fn MarketplaceCard(
         set_picker_open.update(|v| *v = !*v);
     };
 
+
     // Open the listing form: resume the saved draft if one exists, otherwise
     // auto-fill every feasible field from the asset's current contents.
     let open_listing = move |_| {
         set_form_err.set(None);
         let shared_info = load_shared_info(&app_store.get_untracked(), asset_id);
-        let listing = load_marketplace_listing(&app_store.get_untracked(), asset_id, mp_key)
+        let mut listing = load_marketplace_listing(&app_store.get_untracked(), asset_id, mp_key)
             .or_else(|| {
                 let s = app_store.get_untracked();
                 let sales = load_sales_profile(&s, asset_id);
                 find_asset_in_store(&s, asset_id)
-                    .map(|a| MarketplaceListing::from_asset(&a, &sales, &shared_info))
+                    .map(|a| MarketplaceListing::from_asset(&a, &sales, &shared_info, mp_key))
             })
             .unwrap_or_else(|| MarketplaceListing {
                 title: asset_name_sig.get_untracked(),
                 ..Default::default()
             });
+        // Listings saved before platform fields existed get their empty
+        // platform fields backfilled from Type & Build — saved edits win.
+        if let Some(a) = find_asset_in_store(&app_store.get_untracked(), asset_id) {
+            listing.fill_platform_gaps(&a, mp_key, &shared_info);
+        }
         set_form.set(listing);
         set_shared.set(shared_info);
         set_listing_open.set(true);
@@ -3082,6 +4620,14 @@ fn MarketplaceCard(
         }
         let was_linked = already_linked();
         app_store.update(|s| {
+            // Listings always carry the asset's current tap-and-hold media
+            // selection — the per-listing picker is gone.
+            if let Some(a) = find_asset_in_store(s, asset_id) {
+                l.docs = asset_listing_doc_names(&a);
+                l.doc_count = l.docs.len();
+                l.photos = asset_listing_photo_urls(&a).into_iter().take(12).collect();
+                l.photo_count = a.images.len();
+            }
             save_marketplace_listing(s, asset_id, mp_key, &l);
             save_shared_info(s, asset_id, &shared.get_untracked());
             if status == "published" && !was_linked {
@@ -3185,7 +4731,8 @@ fn MarketplaceCard(
                                         })}
                                         <div class="mp-af-row">
                                             <span class="mp-af-label">"CONDITION"</span>
-                                            {move || {
+                                            {let cond_value = f.condition.clone();
+                                            move || {
                                                 if edit_field.get() == Some("condition") {
                                                     view! {
                                                         <select class="mp-af-input"
@@ -3204,7 +4751,7 @@ fn MarketplaceCard(
                                                         </select>
                                                     }.into_any()
                                                 } else {
-                                                    let v = if f.condition.is_empty() { "—".to_string() } else { f.condition.clone() };
+                                                    let v = if cond_value.is_empty() { "—".to_string() } else { cond_value.clone() };
                                                     view! {
                                                         <span class="mp-af-value mp-af-editable" on:dblclick=move |_| start_edit("condition")>{v}</span>
                                                     }.into_any()
@@ -3223,78 +4770,15 @@ fn MarketplaceCard(
                                             }
                                         })}
                                         {move || {
-                                            let f = form.get();
-                                            let docs = asset_docs.get();
-                                            // Explicit names win; a bare
-                                            // doc_count means "all asset docs".
-                                            let selected: Vec<String> =
-                                                if !f.docs.is_empty() {
-                                                    f.docs
-                                                } else if f.doc_count > 0 {
-                                                    docs.iter().map(|d| d.1.clone()).collect()
-                                                } else {
-                                                    Vec::new()
-                                                };
-                                            let doc_row = move |name: String,
-                                                               ftype: String,
-                                                               on: bool,
-                                                               custom: bool| {
-                                                let tn = name.clone();
-                                                let short_name = if name.len() > 18 {
-                                                    format!("{}...", &name[..15])
-                                                } else {
-                                                    name.clone()
-                                                };
-                                                view! {
-                                                    <label class="mp-af-doc"
-                                                        class:mp-af-doc-on=on
-                                                        class:mp-af-doc-custom=custom
-                                                        title={name.clone()}>
-                                                        <input type="checkbox" class="mp-af-doc-check"
-                                                            prop:checked=on
-                                                            on:change=move |_| toggle_doc(tn.clone()) />
-                                                        <span class="mp-af-doc-thumb">{document_icon(&ftype)}</span>
-                                                        <span class="mp-af-doc-name">{short_name}</span>
-                                                        <span class="mp-af-doc-type">{ftype}</span>
-                                                    </label>
-                                                }
-                                            };
-                                            if docs.is_empty() && selected.is_empty() {
-                                                return view! {
-                                                    <div class="mp-af-row">
-                                                        <span class="mp-af-label">"DOCS"</span>
-                                                        <span class="mp-af-value">"No documents on this asset"</span>
-                                                    </div>
-                                                }
-                                                .into_any();
-                                            }
-                                            let asset_names: std::collections::HashSet<&str> =
-                                                docs.iter().map(|d| d.1.as_str()).collect();
+                                            let (dc, pc) = listing_media.get();
                                             view! {
-                                                <div class="mp-af-docs">
-                                                    <div class="mp-af-row">
-                                                        <span class="mp-af-label">"DOCS"</span>
-                                                        <span class="mp-af-value">
-                                                            {if selected.is_empty() {
-                                                                "—".to_string()
-                                                            } else {
-                                                                format!("{} selected", selected.len())
-                                                            }}
-                                                        </span>
-                                                    </div>
-                                                    <div class="mp-af-doc-list">
-                                                        {docs.iter().map(|(_, name, ftype)| {
-                                                            let on = selected.iter().any(|s| s == name);
-                                                            doc_row(name.clone(), ftype.clone(), on, false)
-                                                        }).collect::<Vec<_>>()}
-                                                        {selected.iter()
-                                                            .filter(|n| !asset_names.contains(n.as_str()))
-                                                            .map(|n| doc_row(n.clone(), "custom".to_string(), true, true))
-                                                            .collect::<Vec<_>>()}
-                                                    </div>
+                                                <div class="mp-af-row">
+                                                    <span class="mp-af-label">"DOCS & PHOTOS"</span>
+                                                    <span class="mp-af-value mp-af-media-hint">
+                                                        {format!("{} doc{} · {} photo{} ticked on the asset — tap-and-hold to change", dc, if dc == 1 { "" } else { "s" }, pc, if pc == 1 { "" } else { "s" })}
+                                                    </span>
                                                 </div>
-                                            }
-                                            .into_any()
+                                            }.into_any()
                                         }}
                                         {af_text_row("TAGS", "tags", f.tags.join(", "))}
                                         {let sh = shared.get();
@@ -3328,6 +4812,24 @@ fn MarketplaceCard(
                                             ])}
                                             {af_text_row("NOTES", "sh_notes", sh.notes.clone())}
                                         }.into_any()}
+                                        {move || {
+                                            // Type & Build-governed specs — the same
+                                            // fields editable in the asset's grid;
+                                            // edits write back to the asset so every
+                                            // marketplace autofills them.
+                                            type_specs.get().and_then(|(ty, sub, rows)| {
+                                                if rows.is_empty() {
+                                                    None
+                                                } else {
+                                                    Some(view! {
+                                                        <div class="mp-af-section">
+                                                            {format!("TYPE & BUILD — {}{}", ty, if sub.is_empty() { String::new() } else { format!(" / {}", sub) })}
+                                                        </div>
+                                                        {rows.iter().map(|(k, l, v)| af_text_row(*l, *k, v.clone())).collect::<Vec<_>>()}
+                                                    }.into_any())
+                                                }
+                                            }).unwrap_or_else(|| ().into_any())
+                                        }}
                                         {if mp_key != "EBay" { ().into_any() } else {
                                             let media_n = f.photos.len()
                                                 + usize::from(!f.video.trim().is_empty());
@@ -3401,6 +4903,7 @@ fn MarketplaceCard(
                                                 {af_text_row("AD RATE %", "promote_percent", f.promote_percent.clone())}
                                             }.into_any()
                                         }}
+                                        {platform_block(&f)}
                                     </div>
                                     {if f.photos.is_empty() { ().into_any() } else {
                                         view! {
@@ -3512,12 +5015,53 @@ fn MarketplaceCard(
         .into_any()
     };
 
+    // "Sync to Red" — copies this marketplace's listing info into the
+    // Red Marketplace listing (the master hub). Works regardless of
+    // connection state; Red keeps its own status/engagement fields.
+    let (synced, set_synced) = signal(false);
+    Effect::new(move |_| {
+        // Any edit to this listing resets the synced indicator.
+        let _ = listing_saved.with(|l| l.as_ref().map(|x| (x.saved_at.clone(), x.title.clone())));
+        set_synced.set(false);
+    });
+    let sync_to_red = move |_| {
+        if mp_key == "Red" {
+            return;
+        }
+        let Some(mut src) = listing_saved.get_untracked() else {
+            return;
+        };
+        src.saved_at = Utc::now().to_rfc3339();
+        app_store.update(|s| {
+            if let Some(existing) = load_marketplace_listing(s, asset_id, "Red") {
+                // Red Marketplace is the master hub — it keeps its own
+                // status, bids, comments, thread and sale state while
+                // taking all listing content from this marketplace.
+                src.status = existing.status;
+                src.comments = existing.comments;
+                src.bids = existing.bids;
+                src.thread_id = existing.thread_id;
+                src.sold_to = existing.sold_to;
+                src.sold_at = existing.sold_at;
+                src.sale_price = existing.sale_price;
+            }
+            save_marketplace_listing(s, asset_id, "Red", &src);
+        });
+        persist_asset_portfolio(app_store, asset_id);
+        set_synced.set(true);
+    };
+
     view! {
-        <div class="mp-card">
+        <div class="mp-card" class:mp-card-norail=move || !can_link class:mp-card-editing=move || listing_open.get()>
             <div class="mp-card-head">
                 <span class="mp-card-icon">{mp_icon}</span>
-                <span class="mp-card-name">{mp_label}</span>
-                {move || if can_link && !published.get() && !listing_open.get() {
+                <div class="mp-card-text">
+                    <span class="mp-card-name">{mp_label}</span>
+                    <span class="mp-card-desc">{if mp_hint.is_empty() { "\u{00A0}" } else { mp_hint }}</span>
+                </div>
+            </div>
+                <div class="mp-card-actions">
+                {move || if show_setup && can_link && !published.get() && !listing_open.get() {
                     view! {
                         <button type="button" class="mp-head-btn" on:click=open_listing>
                             {move || {
@@ -3532,12 +5076,21 @@ fn MarketplaceCard(
                         </button>
                     }.into_any()
                 } else { ().into_any() }}
-                {move || if listing_saved.get().map(|l| l.status == "published").unwrap_or(false) {
+                {move || if show_ops && listing_saved.get().map(|l| l.status == "published").unwrap_or(false) {
                     view! {
                         <button type="button" class="mp-head-btn" on:click=open_listing_messages>"Messages"</button>
                     }.into_any()
                 } else { ().into_any() }}
-                {move || if !can_link { ().into_any() } else if conn.get().is_none() {
+                {move || if show_ops && mp_key != "Red" && listing_saved.get().is_some() {
+                    view! {
+                        <button type="button" class="mp-head-btn mp-head-sync"
+                            title="Copy this listing's info into the Red Marketplace listing — works even while disconnected"
+                            on:click=sync_to_red>
+                            {move || if synced.get() { "✓ Synced".to_string() } else { "⇅ Sync to Red".to_string() }}
+                        </button>
+                    }.into_any()
+                } else { ().into_any() }}
+                {move || if !show_ops || listing_open.get() { ().into_any() } else if !can_link { ().into_any() } else if conn.get().is_none() {
                     view! {
                         <button type="button" class="mp-head-btn mp-head-connect"
                             class:mp-connecting=move || connecting.get().is_some()
@@ -3549,6 +5102,8 @@ fn MarketplaceCard(
                             on:mouseleave=on_press_end_leave>
                             {move || if connecting.get().is_some() {
                                 "Connecting…".to_string()
+                            } else if mp_key == "FacebookMarketplace" {
+                                "Connect Facebook".to_string()
                             } else {
                                 format!("Connect {}", mp_label)
                             }}
@@ -3557,16 +5112,20 @@ fn MarketplaceCard(
                 } else {
                     view! { <span class="mp-badge mp-badge-on mp-badge-square">{format!("● Connected via {}", mp_method_short(conn.get().map(|(m, _)| m).unwrap_or("")))}</span> }.into_any()
                 }}
-            </div>
+                </div>
             {move || if !can_link {
                 view! { <p class="mp-hint">"You don't have permission to manage marketplace listings."</p> }.into_any()
+            } else if !show_ops {
+                // Setup-only card: listing form/status without connect UI.
+                view! {
+                    <div class="mp-connected">
+                        {listing_section()}
+                    </div>
+                }.into_any()
             } else if conn.get().is_none() {
                 view! {
                     <div class="mp-connect">
                         <p class="mp-hint">"Connect your {mp_label} account:"</p>
-                        {if !mp_hint.is_empty() {
-                            view! { <p class="mp-hint mp-hint-sub">{mp_hint}</p> }.into_any()
-                        } else { ().into_any() }}
                         {move || if let Some(m) = connecting.get() {
                             view! { <p class="mp-hint mp-connecting">{format!("Connecting via {}…", mp_method_label(m))}</p> }.into_any()
                         } else { ().into_any() }}
@@ -3639,9 +5198,14 @@ pub(crate) fn AssetMarketplaceControls(
     asset_name: String,
     portfolio_id: Option<Uuid>,
     can_link: bool,
+    show_ops: bool,
+    show_setup: bool,
 ) -> impl IntoView {
     view! {
         <div class="ai-marketplace-controls">
+            {move || if show_ops {
+                view! { <AssetBidsPanel asset_id={asset_id} can_link={can_link} /> }.into_any()
+            } else { ().into_any() }}
             <For
                 each=move || MARKETPLACES.to_vec()
                 key=|d| d.key
@@ -3653,9 +5217,12 @@ pub(crate) fn AssetMarketplaceControls(
                         asset_name={asset_name.clone()}
                         portfolio_id={portfolio_id}
                         can_link={can_link}
+                        show_ops={show_ops}
+                        show_setup={show_setup}
                     />
                 }
             />
         </div>
     }
 }
+

@@ -7,9 +7,9 @@ use uuid::Uuid;
 
 use super::{
     detect_file_type, mobile_tab_gestures, name_click_handlers, pf_drop_target,
-    phantom_edit_scope, read_image_as_data_url, set_drag_tab_data, single_sentence, AssetItem,
-    AssetTarget, DocEntry, DocSlider, NavTabKind, RedEntityKind, RedListingPanel,
-    UserAssignmentPanel,
+    phantom_edit_scope, read_image_as_data_url, schedule_portfolio_save, set_drag_tab_data,
+    single_sentence, AssetItem, AssetTarget, DocEntry, DocSlider, NavTabKind, RedEntityKind,
+    RedListingPanel, UserAssignmentPanel,
 };
 
 #[component]
@@ -237,11 +237,7 @@ pub(crate) fn AssetGroupItem(
                 }
             }
         });
-        if let Some(p) = app_store.with(|s| s.get_portfolio(pid).cloned()) {
-            leptos::task::spawn_local(async move {
-                let _ = crate::server::save_portfolio(p).await;
-            });
-        }
+        schedule_portfolio_save(app_store, pid);
     });
 
     let save_group_edit = move || {
@@ -315,6 +311,7 @@ pub(crate) fn AssetGroupItem(
             name: n.clone(),
             file_type: ft,
             content: None,
+            listing_enabled: false,
             url: "#".to_string(),
             uploaded_at: chrono::Utc::now(),
             uploaded_by,
@@ -459,11 +456,7 @@ pub(crate) fn AssetGroupItem(
                                         }
                                     }
                                 });
-                                if let Some(p) = app_store.with(|s| s.get_portfolio(pid).cloned()) {
-                                    leptos::task::spawn_local(async move {
-                                        let _ = crate::server::save_portfolio(p).await;
-                                    });
-                                }
+                                schedule_portfolio_save(app_store, pid);
                             }
                         });
                     }
@@ -925,11 +918,7 @@ pub(crate) fn AssetGroupItem(
                                         on:click=move |_| {
                                             set_confirm_group_remove.set(false);
                                             app_store.update(|s| { s.remove_asset_group(pid, gid); });
-                                            if let Some(p) = app_store.with(|s| s.portfolios.iter().find(|p| p.id == pid).cloned()) {
-                                                leptos::task::spawn_local(async move {
-                                                    let _ = crate::server::save_portfolio(p).await;
-                                                });
-                                            }
+                                            schedule_portfolio_save(app_store, pid);
                                         }>
                                         "✔ Yes, Remove"
                                     </button>

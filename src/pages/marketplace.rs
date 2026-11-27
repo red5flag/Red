@@ -1,5 +1,5 @@
 use crate::pages::portfolios::{
-    collect_red_listings, save_red_listing, ListingBid, ListingComment, MarketplaceListing,
+    collect_red_listings, save_red_listing, ListingComment, MarketplaceListing,
     RedBrowseItem, RedEntityKind,
 };
 use crate::models::{ContactSource, MessageEmbed, MessengerContact};
@@ -497,12 +497,8 @@ pub fn MarketplacePage() -> impl IntoView {
         };
         // Displayed status derives from actual bid activity; the stored
         // `status` string only carries draft/sold intent.
-        let status = listing.effective_status().to_string();
         let stored_status = listing.status.clone();
         let saved = listing.saved_at.clone();
-        let nav_kind = item.kind;
-        let nav_entity = item.entity_id;
-        let nav_portfolio = item.portfolio_id;
 
         // One label/value row that owners can click to edit inline.
         // `display` is what viewers see; `raw` is the editable buffer
@@ -567,18 +563,7 @@ pub fn MarketplacePage() -> impl IntoView {
         view! {
             <div class="listing-detail">
                 <div class="listing-detail-head">
-                    <button type="button" class="mp-head-btn"
-                        on:click=move |_| { set_selected.set(None); set_edit_field.set(None); }>
-                        "← Back"
-                    </button>
                     <span class="marketplace-kind-badge">{format!("{} {}", kind.icon(), type_label)}</span>
-                    <span class={format!("listing-status-badge listing-status-{}", status)}>
-                        {status_label(&status)}
-                    </span>
-                    <button type="button" class="mp-head-btn"
-                        on:click=move |_| open_in_portfolios(nav_kind, nav_entity, nav_portfolio)>
-                        "View in Portfolios"
-                    </button>
                 </div>
                 {move || {
                     if is_owner && edit_field.get() == Some("title".to_string()) {
@@ -872,17 +857,19 @@ pub fn MarketplacePage() -> impl IntoView {
         .into_any()
     };
 
-    view! {
-        <div class="marketplace-page">
-            <div class="marketplace-controls">
-                <div class="sort-dropdown-wrap sort-dropdown-inline">
-                    <button class="sort-btn"
-                        on:click=move |_| {
-                            set_status_open.set(false);
-                            set_sort_open.set(false);
-                            set_kind_open.update(|v| *v = !*v);
-                        }
-                    >{move || format!("Kind: {}", kind_filter.get())}</button>
+    // Kind/Status/Sort filter slots — swapped for Back / status /
+    // View-in-Portfolios controls while a listing detail is open so the
+    // bar always fills the width with the same equal segments.
+    let filter_controls = move || -> AnyView {
+        view! {
+            <div class="sort-dropdown-wrap sort-dropdown-inline">
+                <button class="sort-btn"
+                    on:click=move |_| {
+                        set_status_open.set(false);
+                        set_sort_open.set(false);
+                        set_kind_open.update(|v| *v = !*v);
+                    }
+                >{move || format!("Kind: {}", kind_filter.get())}</button>
                     {move || if kind_open.get() {
                         view! {
                             <div class="sort-dropdown" on:click=|ev| ev.stop_propagation()>
@@ -959,6 +946,56 @@ pub fn MarketplacePage() -> impl IntoView {
                         }.into_any()
                     } else { ().into_any() }}
                 </div>
+        }.into_any()
+    };
+
+    view! {
+        <div class="marketplace-page">
+            <div class="marketplace-controls">
+                {move || {
+                    if let Some(item) = detail_item.get() {
+                        let nav_kind = item.kind;
+                        let nav_entity = item.entity_id;
+                        let nav_portfolio = item.portfolio_id;
+                        let owner_is_self =
+                            app_store.with(|app| item.owner_id == app.current_user.id);
+                        let stored = item.listing.status.clone();
+                        view! {
+                            <div class="sort-dropdown-wrap sort-dropdown-inline">
+                                <button type="button" class="sort-btn"
+                                    on:click=move |_| { set_selected.set(None); set_edit_field.set(None); }>
+                                    "← Back"
+                                </button>
+                            </div>
+                            <div class="sort-dropdown-wrap sort-dropdown-inline">
+                                {if owner_is_self {
+                                    view! {
+                                        <select class="sort-btn marketplace-status-select"
+                                            prop:value=stored
+                                            on:change=move |ev| set_listing_status.run(event_target_value(&ev))>
+                                            <option value="published">"Listed"</option>
+                                            <option value="sold">"Sold"</option>
+                                            <option value="draft">"Draft"</option>
+                                        </select>
+                                    }.into_any()
+                                } else {
+                                    let eff = item.listing.effective_status();
+                                    view! {
+                                        <div class="sort-btn marketplace-status-static">{status_label(eff)}</div>
+                                    }.into_any()
+                                }}
+                            </div>
+                            <div class="sort-dropdown-wrap sort-dropdown-inline">
+                                <button type="button" class="sort-btn"
+                                    on:click=move |_| open_in_portfolios(nav_kind, nav_entity, nav_portfolio)>
+                                    "View in Portfolios"
+                                </button>
+                            </div>
+                        }.into_any()
+                    } else {
+                        filter_controls()
+                    }
+                }}
             </div>
 
             {move || {

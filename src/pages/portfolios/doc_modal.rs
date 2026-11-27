@@ -248,6 +248,7 @@ pub fn DocModal(
                                                         uploaded_at: chrono::Utc::now(),
                                                         uploaded_by,
                                                         content: None,
+                                                        listing_enabled: false,
                                                     };
                                                     cb.run(doc);
                                                 }

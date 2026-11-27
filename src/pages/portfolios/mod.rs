@@ -5,6 +5,42 @@ use uuid::Uuid;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
+thread_local! {
+    /// Per-portfolio save generation — only the newest scheduled save for
+    /// a portfolio fires, so bursts of edits collapse into one write.
+    static PENDING_PORTFOLIO_SAVES: std::cell::RefCell<std::collections::HashMap<Uuid, u64>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Debounced portfolio persistence: fires ~600ms after the last call for
+/// each portfolio, so rapid inline edits produce a single server write
+/// (full-portfolio JSON) instead of one per commit.
+pub(crate) fn schedule_portfolio_save(
+    app_store: RwSignal<crate::stores::AppStore>,
+    portfolio_id: Uuid,
+) {
+    let gen = PENDING_PORTFOLIO_SAVES.with(|m| {
+        let mut m = m.borrow_mut();
+        let g = m.entry(portfolio_id).or_insert(0);
+        *g += 1;
+        *g
+    });
+    leptos::task::spawn_local(async move {
+        gloo_timers::future::TimeoutFuture::new(600).await;
+        let current = PENDING_PORTFOLIO_SAVES
+            .with(|m| m.borrow().get(&portfolio_id).copied() == Some(gen));
+        if !current {
+            return;
+        }
+        PENDING_PORTFOLIO_SAVES.with(|m| {
+            m.borrow_mut().remove(&portfolio_id);
+        });
+        if let Some(p) = app_store.with(|s| s.get_portfolio(portfolio_id).cloned()) {
+            let _ = crate::server::save_portfolio(p).await;
+        }
+    });
+}
+
 #[derive(Clone, PartialEq, Default)]
 pub enum AssetTarget {
     #[default]
@@ -650,9 +686,14 @@ mod red_listing;
 
 pub(crate) use add_portfolio_modal::AddPortfolioModal;
 pub(crate) use asset_channels::{
-    csv_to_list, marketplace_display_label, AddChannelModal, AssetBookingControls,
-    AssetChannelsSection, AssetLinkingControls, AssetMarketplaceControls, ChannelManagementWindow,
-    ListingBid, ListingComment, MarketplaceListing, SalesProfile,
+    asset_bid_summary, asset_platform_setup_rows, asset_type_specs, csv_to_list,
+    encode_spec_base,
+    find_asset_in_store, find_asset_mut, load_shared_info, load_sales_profile,
+    marketplace_display_label, set_asset_platform_setup, set_asset_spec_base,
+    set_asset_type_spec, spec_base_display_parts, AddChannelModal,
+    AssetBookingControls, load_marketplace_listing, update_master_listing_field,
+    AssetChannelsSection, AssetLinkingControls, AssetMarketplaceControls,
+    ChannelManagementWindow, ListingBid, ListingComment, MarketplaceListing, SalesProfile,
 };
 pub(crate) use red_listing::{
     collect_red_listings, save_red_listing, RedBrowseItem, RedEntityKind, RedListingPanel,
@@ -943,4 +984,137 @@ pub(crate) fn phantom_edit_scope(
         }
     });
     alive
+}
+
+/// Measure a horizontal doc slider and update which edge arrows apply.
+/// Arrows hide at either end or when the strip does not overflow.
+#[cfg(target_arch = "wasm32")]
+fn measure_edge_arrows(
+    el: &web_sys::HtmlElement,
+    set_can_left: WriteSignal<bool>,
+    set_can_right: WriteSignal<bool>,
+) {
+    let max = el.scroll_width() as i64 - el.client_width() as i64;
+    let left = el.scroll_left() as i64;
+    if max <= 4 {
+        set_can_left.set(false);
+        set_can_right.set(false);
+        return;
+    }
+    set_can_left.set(left > 4);
+    set_can_right.set(left < max - 4);
+}
+
+/// Page a doc slider left/right by ~80% of its visible width. The glide
+/// comes from `scroll-behavior: smooth` on `.ai-doc-slider`.
+fn scroll_doc_slider(slider: &NodeRef<leptos::html::Div>, dir: f64) {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(el) = slider.get() {
+        let page = (el.client_width() as f64 * 0.8 * dir) as i32;
+        el.set_scroll_left(el.scroll_left() + page);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = (slider, dir);
+}
+
+/// Small faded ‹ › buttons overlaid on a horizontal doc slider. Each
+/// button's background is a gradient anchored at the slider edge that fades
+/// to fully transparent toward the centre, so scrolled tiles dissolve
+/// underneath. Both hide automatically when there is nothing left to
+/// scroll in that direction. `refresh` should change when the strip's
+/// contents change (e.g. the doc count) so edge state re-measures.
+#[component]
+pub(crate) fn SliderEdgeArrows(
+    slider: NodeRef<leptos::html::Div>,
+    #[prop(into)] refresh: Signal<usize>,
+) -> impl IntoView {
+    let (can_left, set_can_left) = signal(false);
+    let (can_right, set_can_right) = signal(false);
+    let _ = (set_can_left, set_can_right);
+    let alive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let attached = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let _ = &attached;
+    {
+        let alive = alive.clone();
+        on_cleanup(move || {
+            alive.store(false, std::sync::atomic::Ordering::Relaxed);
+        });
+    }
+
+    Effect::new(move |_| {
+        refresh.track();
+        #[cfg(target_arch = "wasm32")]
+        {
+            use wasm_bindgen::JsCast;
+            let alive_fx = alive.clone();
+            let attached_fx = attached.clone();
+            leptos::task::spawn_local(async move {
+                gloo_timers::future::TimeoutFuture::new(50).await;
+                if !alive_fx.load(std::sync::atomic::Ordering::Relaxed) {
+                    return;
+                }
+                let Some(el) = slider.get() else { return };
+                measure_edge_arrows(&el, set_can_left, set_can_right);
+                // Listeners attach once; later refresh runs only re-measure.
+                if attached_fx.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    return;
+                }
+                // Re-measure whenever the strip is scrolled.
+                let el_scroll = el.clone();
+                let alive_scroll = alive_fx.clone();
+                let cb_scroll = wasm_bindgen::closure::Closure::wrap(Box::new(
+                    move |_: web_sys::Event| {
+                        if alive_scroll.load(std::sync::atomic::Ordering::Relaxed) {
+                            measure_edge_arrows(&el_scroll, set_can_left, set_can_right);
+                        }
+                    },
+                ) as Box<dyn FnMut(web_sys::Event)>);
+                let _ = el.add_event_listener_with_callback(
+                    "scroll",
+                    cb_scroll.as_ref().unchecked_ref(),
+                );
+                cb_scroll.forget();
+                // Re-measure on viewport resizes too.
+                if let Some(w) = web_sys::window() {
+                    let el_resize = el.clone();
+                    let alive_resize = alive_fx.clone();
+                    let cb_resize = wasm_bindgen::closure::Closure::wrap(Box::new(
+                        move |_: web_sys::Event| {
+                            if alive_resize.load(std::sync::atomic::Ordering::Relaxed) {
+                                measure_edge_arrows(&el_resize, set_can_left, set_can_right);
+                            }
+                        },
+                    ) as Box<dyn FnMut(web_sys::Event)>);
+                    let _ = w.add_event_listener_with_callback(
+                        "resize",
+                        cb_resize.as_ref().unchecked_ref(),
+                    );
+                    cb_resize.forget();
+                }
+            });
+        }
+    });
+
+    view! {
+        <button
+            type="button"
+            class="doc-edge-arrow doc-edge-arrow-l"
+            class:doc-edge-hidden=move || !can_left.get()
+            aria-label="Scroll documents left"
+            on:click=move |ev: leptos::ev::MouseEvent| {
+                ev.stop_propagation();
+                scroll_doc_slider(&slider, -1.0);
+            }
+        >"‹"</button>
+        <button
+            type="button"
+            class="doc-edge-arrow doc-edge-arrow-r"
+            class:doc-edge-hidden=move || !can_right.get()
+            aria-label="Scroll documents right"
+            on:click=move |ev: leptos::ev::MouseEvent| {
+                ev.stop_propagation();
+                scroll_doc_slider(&slider, 1.0);
+            }
+        >"›"</button>
+    }
 }

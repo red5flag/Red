@@ -90,6 +90,14 @@ opt-level = 3
 lto = true
 codegen-units = 1
 
+# Dev builds were shipping an ~84MB wasm (debug info + unoptimised code)
+# and an unoptimised SSR binary (~500ms TTFB). Opt the whole dev profile
+# at O2 and strip debuginfo — dramatically smaller wasm and much faster
+# runtime. O3 for deps OOM-killed the linker on this machine, so O2 it is.
+[profile.dev]
+opt-level = 2
+debug = 0
+
 [package.metadata.leptos]
 # The site root folder is where cargo-leptos generates all your assets
 site-root = "target/site"

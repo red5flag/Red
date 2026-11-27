@@ -475,6 +475,7 @@ fn CamScanModal(
                 name: name.clone(),
                 file_type: "pdf".to_string(),
                 content: Some(base64::engine::general_purpose::STANDARD.encode(&pdf_bytes)),
+                listing_enabled: false,
                 url: format!(
                     "data:application/pdf;base64,{}",
                     base64::engine::general_purpose::STANDARD.encode(&pdf_bytes)

@@ -1192,6 +1192,10 @@ pub struct Document {
     pub uploaded_at: DateTime<Utc>,
     pub uploaded_by: Uuid,
     pub content: Option<String>,
+    /// Tap-and-hold on the asset's doc strip toggles whether this document
+    /// is included when marketplace listings pick up the asset's media.
+    #[serde(default)]
+    pub listing_enabled: bool,
 }
 
 // Trending data for overview

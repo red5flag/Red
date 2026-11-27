@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use super::{
     clamp_context_menu, document_icon, download_document, mobile_tab_gestures, set_drag_tab_data,
-    shorthand_name, DocEntry, DocModal, NavTabKind,
+    shorthand_name, DocEntry, DocModal, NavTabKind, SliderEdgeArrows,
 };
 
 #[derive(Clone)]
@@ -32,6 +32,7 @@ pub fn DocSlider(
     let (modal_target, set_modal_target) = signal(Option::<ModalTarget>::None);
     let (doc_ctx, set_doc_ctx) = signal(Option::<(i32, i32, DocEntry)>::None);
     let (action_menu, set_action_menu) = signal(Option::<(i32, i32)>::None);
+    let slider_ref = NodeRef::<leptos::html::Div>::new();
     let ui_store = use_ui_store();
     let app_store = use_app_store();
 
@@ -69,7 +70,18 @@ pub fn DocSlider(
 
     view! {
         <div class="pf-doc-slider" on:click=|ev| ev.stop_propagation()>
-            <div class="ai-doc-slider">
+            <div class="ai-slider-edge">
+            <div class="ai-doc-slider" node_ref=slider_ref
+                on:wheel=move |ev: leptos::ev::WheelEvent| {
+                    if let Some(el) = slider_ref.get() {
+                        if el.scroll_width() > el.client_width() {
+                            ev.prevent_default();
+                            let d = if ev.delta_y() != 0.0 { ev.delta_y() } else { ev.delta_x() };
+                            let px = if ev.delta_mode() == 1 { d * 33.0 } else { d };
+                            el.set_scroll_left(el.scroll_left() + px as i32);
+                        }
+                    }
+                }>
                 <div
                     class="ai-doc-slider-item ai-doc-add-card"
                     aria-label={format!("Search or add documents for {}", entity_name)}
@@ -180,6 +192,8 @@ pub fn DocSlider(
                         </div>
                     }.into_any()
                 })}
+            </div>
+            <SliderEdgeArrows slider=slider_ref refresh=Signal::derive(move || entries.get().len()) />
             </div>
         </div>
 

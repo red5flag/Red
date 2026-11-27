@@ -582,6 +582,7 @@ pub fn seed_notred_data(
             uploaded_at: chrono::Utc::now(),
             uploaded_by: notred_owner,
             content: Some("@red — Please review this audit report for compliance. Notes: financial statements verified, tax filings current, 2 discrepancies flagged for follow-up. @red ping for approval.".to_string()),
+            listing_enabled: false,
         };
     asset.documents.push(audit_doc);
     p.assets.push(asset);
@@ -598,6 +599,7 @@ fn make_doc(name: &str, ext: &str) -> crate::models::Document {
         uploaded_at: chrono::Utc::now(),
         uploaded_by: Uuid::nil(),
         content: None,
+        listing_enabled: false,
     }
 }
 

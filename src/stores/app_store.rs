@@ -799,6 +799,60 @@ impl AppStore {
             }
         }
 
+        // Hide notifications whose linked entity no longer exists — stale
+        // test entries or links to deleted portfolios/groups/assets/docs.
+        if n.linked_portfolio_id
+            .is_some_and(|pid| !self.portfolios.iter().any(|p| p.id == pid))
+        {
+            return false;
+        }
+        if n.linked_group_id.is_some_and(|gid| {
+            !self
+                .portfolios
+                .iter()
+                .any(|p| p.asset_groups.iter().any(|g| g.id == gid))
+        }) {
+            return false;
+        }
+        if n.linked_asset_id.is_some_and(|aid| {
+            !self.portfolios.iter().any(|p| {
+                p.assets
+                    .iter()
+                    .chain(p.asset_groups.iter().flat_map(|g| g.assets.iter()))
+                    .any(|a| a.id == aid)
+            })
+        }) {
+            return false;
+        }
+        if n.linked_doc_id.is_some_and(|did| {
+            !self.portfolios.iter().any(|p| {
+                p.documents.iter().any(|d| d.id == did)
+                    || p.assets
+                        .iter()
+                        .any(|a| a.documents.iter().any(|d| d.id == did))
+                    || p.asset_groups.iter().any(|g| {
+                        g.documents.iter().any(|d| d.id == did)
+                            || g.assets
+                                .iter()
+                                .any(|a| a.documents.iter().any(|d| d.id == did))
+                    })
+            })
+        }) {
+            return false;
+        }
+        if n.linked_marketplace_entity.is_some_and(|eid| {
+            !self.portfolios.iter().any(|p| {
+                p.id == eid
+                    || p.asset_groups.iter().any(|g| g.id == eid)
+                    || p.assets
+                        .iter()
+                        .chain(p.asset_groups.iter().flat_map(|g| g.assets.iter()))
+                        .any(|a| a.id == eid)
+            })
+        }) {
+            return false;
+        }
+
         true
     }
 
@@ -972,6 +1026,7 @@ impl AppStore {
             uploaded_at: chrono::Utc::now(),
             uploaded_by: self.current_user.id,
             content: None,
+            listing_enabled: false,
         };
         let doc_id = doc.id;
         let origin_pid: Option<Uuid>;

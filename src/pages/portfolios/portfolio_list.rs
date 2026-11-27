@@ -6,9 +6,9 @@ use uuid::Uuid;
 
 use super::{
     detect_file_type, mobile_tab_gestures, name_click_handlers, pf_drop_target,
-    phantom_edit_scope, read_image_as_data_url, set_drag_tab_data, single_sentence, AssetTarget,
-    AssetViewer, DocEntry, DocSlider, NavTabKind, RedEntityKind, RedListingPanel,
-    UserAssignmentPanel,
+    phantom_edit_scope, read_image_as_data_url, schedule_portfolio_save, set_drag_tab_data,
+    single_sentence, AssetTarget, AssetViewer, DocEntry, DocSlider, NavTabKind, RedEntityKind,
+    RedListingPanel, UserAssignmentPanel,
 };
 
 /// Portfolio list row — accordion style matching AssetGroupItem.
@@ -212,6 +212,7 @@ pub(crate) fn PortfolioListItem(
             uploaded_at: chrono::Utc::now(),
             uploaded_by,
             content: None,
+            listing_enabled: false,
         };
         app_store.update(|s| {
             s.add_document_to_portfolio(pid, doc, &mut notification_store.get_untracked());
@@ -310,10 +311,7 @@ pub(crate) fn PortfolioListItem(
                 p.updated_at = chrono::Utc::now();
             }
         });
-        let portfolio_clone = portfolio.clone();
-        leptos::task::spawn_local(async move {
-            let _ = crate::server::save_portfolio(portfolio_clone).await;
-        });
+        schedule_portfolio_save(app_store, portfolio.id);
     });
 
     // Drop target: assets/groups move in; portfolio+portfolio reorders the
@@ -371,9 +369,7 @@ pub(crate) fn PortfolioListItem(
                         .cloned()
                         .collect();
                     for p in changed {
-                        leptos::task::spawn_local(async move {
-                            let _ = crate::server::save_portfolio(p).await;
-                        });
+                        schedule_portfolio_save(app_store, p.id);
                     }
                 }
             }
@@ -465,11 +461,7 @@ pub(crate) fn PortfolioListItem(
                                         p.updated_at = chrono::Utc::now();
                                     }
                                 });
-                                if let Some(p) = app_store.with(|s| s.get_portfolio(pid).cloned()) {
-                                    leptos::task::spawn_local(async move {
-                                        let _ = crate::server::save_portfolio(p).await;
-                                    });
-                                }
+                                schedule_portfolio_save(app_store, pid);
                             }
                         });
                     }

@@ -1053,6 +1053,7 @@ pub fn PortfoliosPage() -> impl IntoView {
                                                 uploaded_at: chrono::Utc::now(),
                                                 uploaded_by: app_store.get().current_user.id,
                                                 content: None,
+                                                listing_enabled: false,
                                             };
                                             let doc_id = doc.id;
                                             let uploader = app_store.get().current_user.name.clone();
@@ -1888,6 +1889,7 @@ fn create_mock_asset(
         name: format!("{} {}", n, i + 1),
         file_type: ext.to_string(),
         content: None,
+        listing_enabled: false,
         url: "#".to_string(),
         uploaded_at: chrono::Utc::now(),
         uploaded_by,

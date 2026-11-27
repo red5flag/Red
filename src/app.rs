@@ -154,13 +154,31 @@ pub fn App() -> impl IntoView {
                 }
                 // Fingerprint each portfolio by its serialized form —
                 // catches every mutation including metadata-only edits.
+                // Streams through a hash writer instead of building a
+                // full JSON String per portfolio per tick (images are
+                // embedded data URLs, so to_string allocated megabytes).
+                struct HashWriter {
+                    h: std::collections::hash_map::DefaultHasher,
+                }
+                impl std::io::Write for HashWriter {
+                    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                        use std::hash::Hash;
+                        buf.hash(&mut self.h);
+                        Ok(buf.len())
+                    }
+                    fn flush(&mut self) -> std::io::Result<()> {
+                        Ok(())
+                    }
+                }
                 let fps: Vec<(uuid::Uuid, u64)> = app_store.with(|s| {
                     s.portfolios
                         .iter()
                         .map(|p| {
-                            let mut h = std::collections::hash_map::DefaultHasher::new();
-                            serde_json::to_string(p).unwrap_or_default().hash(&mut h);
-                            (p.id, h.finish())
+                            let mut w = HashWriter {
+                                h: std::collections::hash_map::DefaultHasher::new(),
+                            };
+                            let _ = serde_json::to_writer(&mut w, p);
+                            (p.id, w.h.finish())
                         })
                         .collect()
                 });
@@ -202,10 +220,10 @@ pub fn App() -> impl IntoView {
                     for id in deleted_ids {
                         let _ = crate::server::delete_portfolio(id).await;
                     }
-                    for p in to_save {
-                        let _ = crate::server::save_portfolio(p).await;
-                    }
                 });
+                for p in to_save {
+                    crate::pages::portfolios::schedule_portfolio_save(app_store, p.id);
+                }
             })
             .forget();
         }
