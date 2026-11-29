@@ -1,3 +1,10 @@
 /target
 /data
 watch.log
+/.cargo
+
+# clip-probe: models are downloaded from HF, caches are regenerable
+crates/clip-probe/models/
+crates/clip-probe/target/
+crates/clip-probe/prompts.json
+crates/clip-probe/prompt_embeddings.json

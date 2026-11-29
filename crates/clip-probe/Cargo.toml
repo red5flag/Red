@@ -1,0 +1,19 @@
+[package]
+name = "clip-probe"
+version = "0.1.0"
+edition = "2021"
+description = "MobileCLIP image recognition probe — ONNX CPU inference via tract"
+
+[[bin]]
+name = "clip-probe"
+path = "src/main.rs"
+
+[dependencies]
+tract-onnx = "0.23"
+# Enables rayon-backed multithreaded GEMM inside tract's linalg kernels.
+tract-linalg = { version = "0.23", features = ["multithread-mm"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+tokenizers = "0.21"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+anyhow = "1.0"
