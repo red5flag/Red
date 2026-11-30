@@ -1,5 +1,6 @@
 use crate::models::Portfolio;
 use leptos::prelude::*;
+use serde::{Deserialize, Serialize};
 
 /// Nominatim/OpenStreetMap search result (subset of response fields).
 #[cfg(feature = "ssr")]
@@ -224,6 +225,138 @@ pub async fn get_messenger_state() -> Result<Option<crate::models::MessengerStat
     {
         Err(ServerFnError::new(
             "Secure message storage is only available on the server",
+        ))
+    }
+}
+
+// ─────────────────────────────────────────────────────
+// MobileCLIP asset scan (clip-probe binary, server-side)
+// ─────────────────────────────────────────────────────
+
+/// One scored taxonomy match from a MobileCLIP scan.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AssetScanMatch {
+    pub label: String,
+    /// `AssetType` variant name (e.g. "Jewelry") — feeds `AssetType::from_input`.
+    pub asset_type: String,
+    pub asset_subtype: Option<String>,
+    pub probability: f32,
+    pub prompt: String,
+}
+
+/// Structured result of scanning an asset photo with MobileCLIP + OCR.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct AssetScanResult {
+    pub asset_type: String,
+    pub asset_subtype: Option<String>,
+    pub confidence: f32,
+    pub suggested_name: String,
+    pub suggested_description: String,
+    pub suggested_tags: Vec<String>,
+    pub matches: Vec<AssetScanMatch>,
+    pub ocr_lines: Vec<String>,
+    pub serial_candidates: Vec<String>,
+    pub brands: Vec<String>,
+}
+
+/// Run the clip-probe binary and return its stdout. The probe resolves its
+/// ONNX models relative to its working directory, so `dir` must be the
+/// clip-probe crate root.
+#[cfg(feature = "ssr")]
+fn run_clip_probe(bin: &str, dir: &std::path::Path, image: &std::path::Path) -> Result<String, String> {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let mut child = Command::new(bin)
+        .arg("scan")
+        .arg(image)
+        .current_dir(dir)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("failed to start clip-probe at {bin}: {e}"))?;
+
+    // First run loads the ONNX models; allow generous headroom, then kill.
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => {
+                if Instant::now() > deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("clip-probe timed out".to_string());
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => return Err(format!("clip-probe wait failed: {e}")),
+        }
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("clip-probe output failed: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("clip-probe failed: {}", err.trim()));
+    }
+    String::from_utf8(out.stdout).map_err(|e| format!("clip-probe output not utf8: {e}"))
+}
+
+/// Scan an asset photo with MobileCLIP (vision) + OCR and return suggested
+/// asset fields. Input is the image as a `data:` URL (as produced by the
+/// browser FileReader). Requires the clip-probe binary built under
+/// `crates/clip-probe/target/release/` — override with `RED_CLIP_PROBE_BIN`
+/// and `RED_CLIP_PROBE_DIR` env vars.
+#[server(ScanAssetImage, "/api", input = leptos::server_fn::codec::Json)]
+pub async fn scan_asset_image(image_data_url: String) -> Result<AssetScanResult, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use base64::Engine as _;
+
+        let b64 = image_data_url
+            .strip_prefix("data:")
+            .and_then(|s| s.split_once(','))
+            .map(|(_, b64)| b64)
+            .ok_or_else(|| ServerFnError::new("expected a data: URL image"))?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .map_err(|e| ServerFnError::new(format!("invalid image data: {e}")))?;
+
+        // The `image` crate sniffs content, so the extension is cosmetic.
+        let tmp = std::env::temp_dir().join(format!("red_scan_{}.jpg", uuid::Uuid::new_v4()));
+        std::fs::write(&tmp, &bytes)
+            .map_err(|e| ServerFnError::new(format!("cannot stage image: {e}")))?;
+
+        let probe_dir = std::env::var("RED_CLIP_PROBE_DIR").unwrap_or_else(|_| {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("crates/clip-probe")
+                .to_string_lossy()
+                .to_string()
+        });
+        let probe_bin = std::env::var("RED_CLIP_PROBE_BIN").unwrap_or_else(|_| {
+            std::path::Path::new(&probe_dir)
+                .join("target/release/clip-probe")
+                .to_string_lossy()
+                .to_string()
+        });
+
+        let bin = probe_bin.clone();
+        let dir = std::path::PathBuf::from(probe_dir);
+        let img = tmp.clone();
+        let result = tokio::task::spawn_blocking(move || run_clip_probe(&bin, &dir, &img))
+            .await
+            .map_err(|e| ServerFnError::new(format!("scan task failed: {e}")));
+        let _ = std::fs::remove_file(&tmp);
+
+        let stdout = result.map_err(ServerFnError::new)?.map_err(ServerFnError::new)?;
+        let parsed: AssetScanResult = serde_json::from_str(&stdout)
+            .map_err(|e| ServerFnError::new(format!("unreadable scan output: {e}")))?;
+        return Ok(parsed);
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        Err(ServerFnError::new(
+            "Asset scanning is only available on the server",
         ))
     }
 }

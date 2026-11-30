@@ -1,14 +1,14 @@
-use crate::models::Perm;
+use crate::models::{Asset, Perm};
 use crate::stores::{use_app_store, use_notification_store, use_organization_store, use_ui_store};
-use crate::types::{AssetType, ViewMode};
+use crate::types::ViewMode;
 use leptos::prelude::*;
 use uuid::Uuid;
 
 use super::{
     detect_file_type, mobile_tab_gestures, name_click_handlers, pf_drop_target,
     phantom_edit_scope, read_image_as_data_url, schedule_portfolio_save, set_drag_tab_data,
-    single_sentence, AssetTarget, AssetViewer, DocEntry, DocSlider, NavTabKind, RedEntityKind,
-    RedListingPanel, UserAssignmentPanel,
+    single_sentence, AssetTarget, AssetViewer, DocEntry, DocSlider, NavTabKind,
+    RedEntityKind, RedListingPanel, UserAssignmentPanel,
 };
 
 /// Portfolio list row — accordion style matching AssetGroupItem.
@@ -24,18 +24,14 @@ pub(crate) fn PortfolioListItem(
     // AssetViewer props forwarded for expanded content
     #[prop(into)] show_add_group: Signal<Option<Uuid>>,
     set_show_add_group: WriteSignal<Option<Uuid>>,
-    _new_group_name: ReadSignal<String>,
-    set_new_group_name: WriteSignal<String>,
+    new_group_name: RwSignal<String>,
+    new_group_desc: RwSignal<String>,
+    new_group_img: RwSignal<Option<String>>,
+    new_group_bulk: RwSignal<String>,
     on_add_group: Callback<Uuid>,
     show_add_asset: ReadSignal<AssetTarget>,
     set_show_add_asset: WriteSignal<AssetTarget>,
-    new_asset_name: ReadSignal<String>,
-    set_new_asset_name: WriteSignal<String>,
-    new_asset_type: ReadSignal<AssetType>,
-    set_new_asset_type: WriteSignal<AssetType>,
-    new_asset_value: ReadSignal<String>,
-    set_new_asset_value: WriteSignal<String>,
-    on_add_asset: Callback<AssetTarget, Option<Uuid>>,
+    asset_draft: RwSignal<Asset>,
     #[prop(into)] view_mode: Signal<ViewMode>,
     #[prop(default = 0)] tint_index: usize,
 ) -> impl IntoView {
@@ -409,6 +405,7 @@ pub(crate) fn PortfolioListItem(
             on:touchend=touch_end
             draggable="true"
             on:dragstart=move |ev: leptos::ev::DragEvent| {
+                ev.stop_propagation();
                 set_drag_tab_data(&ev, &NavTabKind::Portfolio, pid, &name);
             }
         >
@@ -619,18 +616,14 @@ pub(crate) fn PortfolioListItem(
                     view_mode={view_mode}
                     show_add_group={show_add_group}
                     set_show_add_group={set_show_add_group}
-                    _new_group_name={_new_group_name}
-                    set_new_group_name={set_new_group_name}
+                    new_group_name={new_group_name}
+                    new_group_desc={new_group_desc}
+                    new_group_img={new_group_img}
+                    new_group_bulk={new_group_bulk}
                     on_add_group={on_add_group}
                     show_add_asset={show_add_asset}
                     set_show_add_asset={set_show_add_asset}
-                    new_asset_name={new_asset_name}
-                    set_new_asset_name={set_new_asset_name}
-                    new_asset_type={new_asset_type}
-                    set_new_asset_type={set_new_asset_type}
-                    new_asset_value={new_asset_value}
-                    set_new_asset_value={set_new_asset_value}
-                    on_add_asset={on_add_asset}
+                    asset_draft={asset_draft}
                     child_depth={tint_index + 1}
                     />
                     </div>

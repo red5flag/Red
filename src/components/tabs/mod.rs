@@ -4,7 +4,8 @@ use crate::pages::{
     TransactionsPage,
 };
 use crate::stores::{
-    create_action, use_app_store, use_notification_store, use_ui_store, use_undo_redo_store,
+    create_action, use_app_store, use_notification_store, use_organization_store,
+    use_ui_store, use_undo_redo_store,
 };
 use crate::types::{ActionType, TabType};
 use leptos::prelude::*;
@@ -115,6 +116,7 @@ fn render_tab_page(tab_type: TabType) -> impl IntoView {
 #[component]
 fn TabItem(tab_type: TabType, title: &'static str) -> impl IntoView {
     let app_store = use_app_store();
+    let organization_store = use_organization_store();
     let notification_store = use_notification_store();
     let on_toggle = use_tab_toggle(tab_type.clone());
     let tab_type_class = tab_type.clone();
@@ -125,7 +127,22 @@ fn TabItem(tab_type: TabType, title: &'static str) -> impl IntoView {
             <div class="tab-header" on:click=move |_| on_toggle.run(())>
                 <span class="tab-title">{title}</span>
                 {move || {
-                    let count = notification_store.with(|s| s.notifications_for_tab(&tab_type_badge));
+                    // Same visibility rules as the navbar badge/drawer — a
+                    // notification whose linked entity is gone or belongs to
+                    // an org the user can't view must not leave a phantom count.
+                    let count = app_store.with(|app| {
+                        organization_store.with(|org| {
+                            notification_store.with(|s| {
+                                s.notifications
+                                    .iter()
+                                    .filter(|n| {
+                                        n.target_tab.as_ref() == Some(&tab_type_badge)
+                                            && app.notification_is_visible(n, org)
+                                    })
+                                    .count()
+                            })
+                        })
+                    });
                     if count > 0 {
                         view! { <span class="tab-notif-badge">{count}</span> }.into_any()
                     } else {

@@ -49,6 +49,82 @@ pub enum AssetTarget {
     Group(Uuid, Uuid),
 }
 
+/// Push a finished asset into the store at the chosen target. Returns the
+/// asset id so callers can link channels/docs to it.
+pub(crate) fn place_asset_in_target(
+    s: &mut crate::stores::app_store::AppStore,
+    target: &AssetTarget,
+    asset: crate::models::Asset,
+) -> Uuid {
+    let asset_id = asset.id;
+    match target {
+        AssetTarget::PortfolioDirect(pid) => {
+            if let Some(p) = s.get_portfolio_mut(*pid) {
+                p.assets.push(asset);
+                p.recalculate_values();
+            }
+        }
+        AssetTarget::Group(pid, gid) => {
+            if let Some(p) = s.get_portfolio_mut(*pid) {
+                if let Some(g) = p.asset_groups.iter_mut().find(|g| g.id == *gid) {
+                    g.assets.push(asset);
+                    g.recalculate_values();
+                }
+                p.recalculate_values();
+            }
+        }
+        AssetTarget::None => {
+            // No portfolio/group chosen — park the asset in the built-in
+            // "Unassigned" portfolio so it can be dragged into place later.
+            s.ensure_unassigned_portfolio();
+            if let Some(p) = s
+                .portfolios
+                .iter_mut()
+                .find(|p| p.id == crate::stores::app_store::UNASSIGNED_PORTFOLIO_ID)
+            {
+                p.assets.push(asset);
+                p.recalculate_values();
+            }
+        }
+    }
+    asset_id
+}
+
+/// Create a channel listing linked to a freshly added asset when the
+/// optional channel name field was filled in.
+pub(crate) fn create_channel_for_asset(
+    s: &mut crate::stores::app_store::AppStore,
+    channel_name: &str,
+    channel_rate: &str,
+    asset_id: Uuid,
+    portfolio_id: Option<Uuid>,
+) {
+    let name = channel_name.trim();
+    if name.is_empty() {
+        return;
+    }
+    let rate = channel_rate.trim().parse::<f64>().ok();
+    let mut channel = crate::models::Channel::new_test_channel(
+        name.to_string(),
+        Some(asset_id),
+        portfolio_id,
+    );
+    channel.nightly_rate_override = rate;
+    s.add_channel(channel);
+}
+
+/// Fresh asset preserving only the series-entry fields (name, type,
+/// values) so repeat adds start clean — new id/code, empty photos/docs.
+pub(crate) fn fresh_asset_like(template: &crate::models::Asset) -> crate::models::Asset {
+    let mut a = crate::models::Asset::new(
+        template.name.clone(),
+        template.asset_type.clone(),
+        template.purchase_value,
+    );
+    a.current_value = template.current_value;
+    a
+}
+
 pub(crate) fn document_icon(file_type: &str) -> &'static str {
     match file_type.to_lowercase().as_str() {
         "pdf" => "📕",
@@ -580,9 +656,7 @@ pub(crate) fn mobile_tab_gestures(
                 let y = t.client_y();
                 if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
                     if let Some(elem) = doc.element_from_point(x as f32, y as f32) {
-                        if let Ok(Some(_)) = elem.closest(
-                            ".portfolio-controls-bar, .pf-nav-controls, .pf-nav-tabs-scroll",
-                        ) {
+                        if let Ok(Some(_)) = elem.closest(".pf-nav-bar") {
                             ui_store.update(|s| s.open_nav_tab(kind.as_str(), id, &name));
                         }
                     }
@@ -673,13 +747,16 @@ pub(crate) fn UserAssignmentPanel(
 
 mod add_portfolio_modal;
 mod asset_channels;
+mod asset_create;
 mod asset_editor;
 mod asset_group;
 mod asset_item;
+mod asset_scan;
 mod asset_viewer;
 mod doc_dropdown;
 mod doc_modal;
 mod doc_slider;
+mod docview;
 mod page;
 mod portfolio_list;
 mod red_listing;
@@ -701,6 +778,8 @@ pub(crate) use red_listing::{
 pub(crate) use asset_editor::AssetDetailView;
 pub(crate) use asset_group::AssetGroupItem;
 pub(crate) use asset_item::{asset_placeholder_url, AssetItem};
+pub(crate) use asset_create::{AssetCreateSection, GroupCreateFields};
+pub(crate) use asset_scan::{apply_scan_to_asset, read_files_as_data_urls, AssetScanPanel};
 pub(crate) use asset_viewer::AssetViewer;
 pub(crate) use doc_dropdown::DocEntry;
 pub(crate) use doc_modal::DocModal;

@@ -1,11 +1,14 @@
-use crate::models::{Asset, Channel, Perm, Portfolio};
+use crate::models::{Asset, Perm, Portfolio};
 use crate::stores::{use_app_store, use_organization_store, use_ui_store};
-use crate::types::{AssetType, ViewMode};
+use crate::types::ViewMode;
 use leptos::prelude::*;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
-use super::{AssetDetailView, AssetGroupItem, AssetItem, AssetTarget};
+use super::{
+    create_channel_for_asset, fresh_asset_like, place_asset_in_target, AssetCreateSection,
+    AssetDetailView, AssetGroupItem, AssetItem, AssetTarget, GroupCreateFields,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AssetSortMode {
@@ -83,18 +86,14 @@ pub(crate) fn AssetViewer(
     #[prop(into)] view_mode: Signal<ViewMode>,
     #[prop(into)] show_add_group: Signal<Option<Uuid>>,
     #[allow(unused_variables)] set_show_add_group: WriteSignal<Option<Uuid>>,
-    _new_group_name: ReadSignal<String>,
-    set_new_group_name: WriteSignal<String>,
+    new_group_name: RwSignal<String>,
+    new_group_desc: RwSignal<String>,
+    new_group_img: RwSignal<Option<String>>,
+    new_group_bulk: RwSignal<String>,
     on_add_group: Callback<Uuid>,
     show_add_asset: ReadSignal<AssetTarget>,
-    set_show_add_asset: WriteSignal<AssetTarget>,
-    new_asset_name: ReadSignal<String>,
-    set_new_asset_name: WriteSignal<String>,
-    new_asset_type: ReadSignal<AssetType>,
-    set_new_asset_type: WriteSignal<AssetType>,
-    new_asset_value: ReadSignal<String>,
-    set_new_asset_value: WriteSignal<String>,
-    on_add_asset: Callback<AssetTarget, Option<Uuid>>,
+    #[allow(unused_variables)] set_show_add_asset: WriteSignal<AssetTarget>,
+    asset_draft: RwSignal<Asset>,
     /// Tint level of this viewer's first child (portfolio level + 1); each
     /// successive sibling adds another 10% — cumulative per-child tint.
     #[prop(default = 0)] child_depth: usize,
@@ -146,8 +145,8 @@ pub(crate) fn AssetViewer(
         }
     });
 
-    let (new_channel_name, set_new_channel_name) = signal(String::new());
-    let (new_channel_rate, set_new_channel_rate) = signal(String::new());
+    let new_channel_name = RwSignal::new(String::new());
+    let new_channel_rate = RwSignal::new(String::new());
     let (new_asset_id, set_new_asset_id) = signal(Option::<Uuid>::None);
     let portfolio_for_scroll = portfolio.clone();
 
@@ -343,9 +342,12 @@ pub(crate) fn AssetViewer(
                         if gp == pid {
                             view! {
                                 <div class="add-form">
-                                    <input class="login-input" type="text" placeholder="Group name"
-                                        aria-label="Group name"
-                                        on:input=move |ev| set_new_group_name.set(event_target_value(&ev)) />
+                                    <GroupCreateFields
+                                        name={new_group_name}
+                                        desc={new_group_desc}
+                                        image={new_group_img}
+                                        bulk={new_group_bulk}
+                                    />
                                     <button class="login-btn" on:click=move |_| on_add_group.run(pid)>
                                         "Add Group"
                                     </button>
@@ -387,13 +389,7 @@ pub(crate) fn AssetViewer(
                                             on_toggle={toggle_group}
                                             show_add_asset={show_add_asset}
                                             set_show_add_asset={set_show_add_asset}
-                                            _new_asset_name={new_asset_name}
-                                            set_new_asset_name={set_new_asset_name}
-                                            _new_asset_type={new_asset_type}
-                                            set_new_asset_type={set_new_asset_type}
-                                            _new_asset_value={new_asset_value}
-                                            set_new_asset_value={set_new_asset_value}
-                                            on_add_asset={on_add_asset}
+                                            asset_draft={asset_draft}
                                             on_select_asset={on_select_asset}
                                             portfolio_name={portfolio_name.clone()}
                                             tint_index={child_depth + gi}
@@ -475,52 +471,47 @@ pub(crate) fn AssetViewer(
 
                     {move || {
                         if show_add_asset.get() == AssetTarget::PortfolioDirect(pid) {
+                            let on_create = Callback::new(move |asset: Asset| {
+                                let fresh = fresh_asset_like(&asset);
+                                let mut aid = Uuid::nil();
+                                app_store_inner.update(|s| {
+                                    aid = place_asset_in_target(s, &AssetTarget::PortfolioDirect(pid), asset)
+                                });
+                                app_store_inner.update(|s| {
+                                    create_channel_for_asset(
+                                        s,
+                                        &new_channel_name.get(),
+                                        &new_channel_rate.get(),
+                                        aid,
+                                        Some(pid),
+                                    )
+                                });
+                                asset_draft.set(fresh);
+                                set_new_asset_id.set(Some(aid));
+                                // Form stays open for repeat adds.
+                            });
+                            let on_create_many = Callback::new(move |assets: Vec<Asset>| {
+                                let template = asset_draft.get();
+                                app_store_inner.update(|s| {
+                                    for a in assets {
+                                        place_asset_in_target(s, &AssetTarget::PortfolioDirect(pid), a);
+                                    }
+                                });
+                                asset_draft.set(fresh_asset_like(&template));
+                            });
+                            let on_cancel = Callback::new(move |_| {
+                                set_show_add_asset.set(AssetTarget::default())
+                            });
                             view! {
                                 <div class="add-form">
-                                    <input class="login-input" type="text" placeholder="Asset name"
-                                        aria-label="Asset name"
-                                        on:input=move |ev| set_new_asset_name.set(event_target_value(&ev)) />
-                                    <input class="login-input" type="text" list="asset-type-options-direct" placeholder="Asset type"
-                                        aria-label="Asset type"
-                                        prop:value={move || new_asset_type.get().to_input_string()}
-                                        on:input=move |ev| set_new_asset_type.set(AssetType::from_input(&event_target_value(&ev))) />
-                                    <datalist id="asset-type-options-direct">
-                                        <option value="RealEstate">"Real Estate"</option>
-                                        <option value="Vehicle">"Vehicle"</option>
-                                        <option value="Equipment">"Equipment"</option>
-                                        <option value="Stock">"Stock"</option>
-                                        <option value="Bond">"Bond"</option>
-                                        <option value="Commodity">"Commodity"</option>
-                                        <option value="Digital">"Digital"</option>
-                                        <option value="IntellectualProperty">"Intellectual Property"</option>
-                                        <option value="Channel">"Channel"</option>
-                                    </datalist>
-                                    <input class="login-input" type="number" placeholder="Value ($)"
-                                        aria-label="Value"
-                                        on:input=move |ev| set_new_asset_value.set(event_target_value(&ev)) />
-                                    <input class="login-input" type="text" placeholder="Channel name (optional)"
-                                        aria-label="Channel name"
-                                        prop:value={move || new_channel_name.get()}
-                                        on:input=move |ev| set_new_channel_name.set(event_target_value(&ev)) />
-                                    <input class="login-input" type="number" placeholder="Channel nightly rate (optional)"
-                                        aria-label="Channel nightly rate"
-                                        prop:value={move || new_channel_rate.get()}
-                                        on:input=move |ev| set_new_channel_rate.set(event_target_value(&ev)) />
-                                    <button class="login-btn" on:click=move |_| {
-                                        if let Some(asset_id) = on_add_asset.run(AssetTarget::PortfolioDirect(pid)) {
-                                            let name = new_channel_name.get();
-                                            if !name.trim().is_empty() {
-                                                let rate = new_channel_rate.get().parse::<f64>().ok();
-                                                let mut channel = Channel::new_test_channel(name, Some(asset_id), Some(pid));
-                                                channel.nightly_rate_override = rate;
-                                                app_store_inner.update(|s| s.add_channel(channel));
-                                            }
-                                            set_new_asset_id.set(Some(asset_id));
-                                            // Channel name/rate persist for repeat adds.
-                                        }
-                                    }>
-                                        "Add Asset"
-                                    </button>
+                                    <AssetCreateSection
+                                        draft={asset_draft}
+                                        on_create={on_create}
+                                        on_create_many={on_create_many}
+                                        on_cancel={on_cancel}
+                                        channel_name={new_channel_name}
+                                        channel_rate={new_channel_rate}
+                                    />
                                 </div>
                             }.into_any()
                         } else { ().into_any() }

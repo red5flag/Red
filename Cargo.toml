@@ -35,7 +35,7 @@ leptos_meta = "0.8"
 cfg-if = "1.0"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["console", "Window", "Document", "Element", "HtmlElement", "Event", "EventTarget", "MouseEvent", "TouchEvent", "Touch", "TouchList", "InputEvent", "KeyboardEvent", "DragEvent", "DataTransfer", "NodeList", "DomRect", "Storage", "Location", "History", "HtmlInputElement", "File", "FileList", "FileReader", "Blob", "HtmlCanvasElement", "CanvasRenderingContext2d", "ImageData", "Url", "HtmlVideoElement", "HtmlMediaElement", "Navigator", "MediaDevices", "MediaStream", "MediaStreamTrack", "MediaStreamConstraints"] }
+web-sys = { version = "0.3", features = ["console", "Window", "Document", "Element", "HtmlElement", "Event", "EventTarget", "MouseEvent", "PointerEvent", "TouchEvent", "Touch", "TouchList", "InputEvent", "KeyboardEvent", "DragEvent", "DataTransfer", "NodeList", "DomRect", "Storage", "Location", "History", "HtmlInputElement", "File", "FileList", "FileReader", "Blob", "HtmlCanvasElement", "CanvasRenderingContext2d", "ImageData", "Url", "HtmlVideoElement", "HtmlMediaElement", "Navigator", "MediaDevices", "MediaStream", "MediaStreamTrack", "MediaStreamConstraints"] }
 js-sys = "0.3"
 console_error_panic_hook = "0.1"
 gloo-timers = { version = "0.3", features = ["futures"] }
@@ -60,6 +60,13 @@ chacha20poly1305 = { version = "0.10", optional = true }
 ml-kem = { version = "0.3", features = ["getrandom"], optional = true }
 ml-dsa = { version = "0.1", optional = true }
 totp-rs = { version = "5.6", optional = true, features = ["gen_secret", "otpauth"] }
+
+# Real document preview parsing (xlsx/docx/zip) — pure Rust, runs client-side in wasm
+calamine = "0.39"
+# deflate-only: bzip2/zstd/deflate64 backends need a C toolchain (unavailable here)
+# and don't compile to wasm32-unknown-unknown anyway. Stored+deflate covers ~all real files.
+zip = { version = "2", default-features = false, features = ["deflate"] }
+quick-xml = "0.38"
 
 # Async runtime
 parking_lot = { version = "0.12", optional = true }

@@ -17,6 +17,7 @@
 
 use anyhow::{Context, Result};
 use image::imageops::{crop_imm, resize, FilterType};
+use ocrs::{ImageSource, OcrEngine, OcrEngineParams};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tract_onnx::prelude::*;
@@ -165,7 +166,11 @@ fn load_text() -> Result<impl Runnable> {
 /// CLIP preprocessing: resize shortest edge to 256, center crop 256x256,
 /// rescale to [0,1], return NCHW f32 tensor data.
 fn preprocess_image(path: &Path) -> Result<Vec<f32>> {
-    let img = image::open(path)
+    // Decode by content, not extension — callers may stage bytes under
+    // arbitrary names (e.g. the app's .jpg temp files holding PNGs).
+    let bytes = std::fs::read(path)
+        .with_context(|| format!("reading {}", path.display()))?;
+    let img = image::load_from_memory(&bytes)
         .with_context(|| format!("opening {}", path.display()))?
         .to_rgb8();
     let (w, h) = img.dimensions();
@@ -367,9 +372,432 @@ fn cmd_dump_prompts() -> Result<()> {
     Ok(())
 }
 
+// ── OCR (ocrs / RTen, pure Rust) ───────────────────────────────────────────
+
+fn load_ocr_engine() -> Result<OcrEngine> {
+    let det = rten::Model::load_file(model_path("text-detection.onnx"))
+        .context("loading text-detection.onnx")?;
+    let rec = rten::Model::load_file(model_path("text-recognition.onnx"))
+        .context("loading text-recognition.onnx")?;
+    Ok(OcrEngine::new(OcrEngineParams {
+        detection_model: Some(det),
+        recognition_model: Some(rec),
+        ..Default::default()
+    })?)
+}
+
+/// Returns non-empty trimmed text lines found in the image.
+fn ocr_lines(engine: &OcrEngine, path: &Path) -> Result<Vec<String>> {
+    let bytes = std::fs::read(path)
+        .with_context(|| format!("reading {}", path.display()))?;
+    let img = image::load_from_memory(&bytes)
+        .with_context(|| format!("opening {}", path.display()))?
+        .into_rgb8();
+    let src = ImageSource::from_bytes(img.as_raw(), img.dimensions())
+        .map_err(|e| anyhow::anyhow!("ocr input: {e}"))?;
+    let input = engine.prepare_input(src)?;
+    let text = engine.get_text(&input)?;
+    Ok(text
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect())
+}
+
+// ── Template doc generator ─────────────────────────────────────────────────
+
+/// Heuristic: does this OCR line look like a serial/model/part reference?
+fn is_ref_like(line: &str) -> bool {
+    let l = line.to_lowercase();
+    if ["s/n", "sn", "serial", "ref", "model", "cal.", "no."]
+        .iter()
+        .any(|k| l.contains(k))
+    {
+        return true;
+    }
+    // Mixed alnum code, 4+ chars, mostly uppercase/digits — e.g. "126610LN"
+    let alnum: String = line.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    alnum.len() >= 4
+        && alnum.len() == line.trim().len()
+        && alnum.chars().any(|c| c.is_ascii_digit())
+        && alnum.chars().any(|c| c.is_ascii_uppercase())
+}
+
+/// Known brand marks worth flagging in OCR output (extend per domain).
+const KNOWN_BRANDS: &[&str] = &[
+    // watches
+    "ROLEX", "OMEGA", "SEIKO", "CASIO", "CITIZEN", "TISSOT", "FOSSIL", "TIMEX",
+    "MOVADO", "TAG HEUER", "INVECTA", "CERTINA", "ORIS", "TUDOR", "LONGINES",
+    "BREITLING", "CARTIER", "HUBLOT", "PANERAI", "BULGARI", "IWC", "MAURICE LACROIX",
+    // common asset brands
+    "SONY", "CANON", "NIKON", "FUJIFILM", "LEICA", "NIKE", "ADIDAS", "PUMA",
+    "LEGO", "DISNEY", "COCA-COLA", "PEPSI", "APPLE", "SAMSUNG", "HILFIGER",
+    "RALPH LAUREN", "CALVIN KLEIN", "TOMMY HILFIGER", "NEW BALANCE", "CONVERSE",
+    "VANS", "SUPREME", "CHANEL", "GUCCI", "PRADA", "LOUIS VUITTON", "HERMES",
+    "HARLEY", "YAMAHA", "HONDA", "TOYOTA", "FORD", "CHEVROLET", "BMW", "MERCEDES",
+    "AUDI", "VOLKSWAGEN", "PORSCHE", "FERRARI", "TESLA", "LEGO", "BANDAI", "HASBRO",
+];
+
+/// Returns the known-brand mark found in this line, if any.
+fn match_known_brand(line: &str) -> Option<&'static str> {
+    let upper = line.to_uppercase();
+    KNOWN_BRANDS.iter().find(|b| upper.contains(**b)).copied()
+}
+
+/// `scored` = (softmax_prob, prompt) pairs sorted by prob desc.
+fn render_asset_doc(
+    scored: &[(f32, &CachedPrompt)],
+    ocr: &[String],
+    image_name: &str,
+) -> String {
+    let mut out = String::new();
+    out.push_str("# Asset Documentation — auto-draft\n\n");
+    out.push_str(
+        "> Generated locally by clip-probe (MobileCLIP-S0 + on-device OCR). \
+         Review and correct before saving to the portfolio.\n\n",
+    );
+
+    // ── Identification ──
+    out.push_str("## Identification\n\n");
+    if let Some((score, top)) = scored.first() {
+        // label is "Subtype (Type)" or bare "Type"
+        let (subtype, asset_type) = match top.label.rsplit_once(" (") {
+            Some((s, t)) => (Some(s.trim()), t.trim_end_matches(')')),
+            None => (None, top.label.as_str()),
+        };
+        out.push_str(&format!("- **Asset type:** {}\n", asset_type));
+        if let Some(s) = subtype {
+            out.push_str(&format!("- **Subtype:** {}\n", s));
+        }
+        out.push_str(&format!(
+            "- **Top match:** `{}` — {:.1}%\n",
+            top.label,
+            score * 100.0
+        ));
+        if scored.len() > 1 {
+            out.push_str(&format!(
+                "- **Alternatives:** {}\n",
+                scored[1..4.min(scored.len())]
+                    .iter()
+                    .map(|(pr, p)| format!("`{}` ({:.0}%)", p.label, pr * 100.0))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+    }
+    out.push('\n');
+
+    // ── OCR text ──
+    out.push_str("## Text detected in image (OCR)\n\n");
+    if ocr.is_empty() {
+        out.push_str("_No readable text detected._\n\n");
+    } else {
+        for l in ocr {
+            out.push_str(&format!("- `{}`\n", l));
+        }
+        out.push('\n');
+    }
+
+    // ── Candidate fields ──
+    let refs: Vec<&String> = ocr.iter().filter(|l| is_ref_like(l)).collect();
+    let mut brands: Vec<&'static str> = Vec::new();
+    for l in ocr {
+        if let Some(b) = match_known_brand(l) {
+            if !brands.contains(&b) {
+                brands.push(b);
+            }
+        }
+    }
+    if !refs.is_empty() || !brands.is_empty() {
+        out.push_str("## Candidate fields (heuristic)\n\n");
+        if !brands.is_empty() {
+            out.push_str(&format!(
+                "- **Brand (matched):** {}\n",
+                brands.iter().map(|s| format!("`{}`", s)).collect::<Vec<_>>().join(", ")
+            ));
+        }
+        if !refs.is_empty() {
+            out.push_str(&format!(
+                "- **Serial / reference candidates:** {}\n",
+                refs.iter().map(|s| format!("`{}`", s)).collect::<Vec<_>>().join(", ")
+            ));
+        }
+        out.push('\n');
+    }
+
+    // ── Draft description ──
+    out.push_str("## Draft description\n\n");
+    if let Some((_, top)) = scored.first() {
+        let desc = top.text.trim_start_matches("a photo of ");
+        let desc = desc[..1].to_uppercase() + &desc[1..]; // "a luxury…" → "A luxury…"
+        let mut d = format!("{} — photographed for asset listing. ", desc);
+        if !brands.is_empty() {
+            d.push_str(&format!(
+                "Visible branding suggests: {}. ",
+                brands.iter().map(|s| *s).collect::<Vec<_>>().join(", ")
+            ));
+        }
+        if !refs.is_empty() {
+            d.push_str(&format!(
+                "Reference/serial markings detected: {}. ",
+                refs.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
+            ));
+        }
+        d.push_str("Condition and completeness to be confirmed on inspection.");
+        out.push_str(&d);
+        out.push('\n');
+    }
+    out.push('\n');
+
+    out.push_str(&format!(
+        "---\n_Source image: {}_\n",
+        image_name
+    ));
+    out
+}
+
+// ── Structured scan output (JSON) ──────────────────────────────────────────
+//
+// `clip-probe scan <image> [k]` emits machine-readable results for the Red
+// app's add-asset form: canonical AssetType keys (matching
+// AssetType::from_input variant names), the detected subtype label, OCR
+// candidates, and suggested field values.
+
+/// Map a taxonomy display type ("Toys & Games") to the AssetType variant
+/// name ("ToysAndGames") that `AssetType::from_input` round-trips.
+fn type_key(display: &str) -> String {
+    match display {
+        "Real Estate" => "RealEstate",
+        "Intellectual Property" => "IntellectualProperty",
+        "Toys & Games" => "ToysAndGames",
+        "Sporting Goods" => "SportingGoods",
+        "Musical Instruments" => "MusicalInstruments",
+        "Baby & Kids" => "Baby",
+        "Pets & Supplies" => "Pet",
+        "Auto Parts" => "AutoParts",
+        // Single-word labels already equal their variant names.
+        other => other,
+    }
+    .to_string()
+}
+
+/// "Subtype (Type)" → (type_key, Some(subtype)); bare "Type" → (type_key, None).
+/// rsplit_once: subtype labels may themselves contain parens ("Watch (smart)").
+fn parse_label(label: &str) -> (String, Option<String>) {
+    match label.rsplit_once(" (") {
+        Some((sub, ty)) => (type_key(ty.trim_end_matches(')')), Some(sub.trim().to_string())),
+        None => (type_key(label), None),
+    }
+}
+
+#[derive(Serialize)]
+struct ScanMatch {
+    label: String,
+    asset_type: String,
+    asset_subtype: Option<String>,
+    probability: f32,
+    prompt: String,
+}
+
+#[derive(Serialize)]
+struct ScanOutput {
+    asset_type: String,
+    asset_subtype: Option<String>,
+    confidence: f32,
+    suggested_name: String,
+    suggested_description: String,
+    suggested_tags: Vec<String>,
+    matches: Vec<ScanMatch>,
+    ocr_lines: Vec<String>,
+    serial_candidates: Vec<String>,
+    brands: Vec<String>,
+}
+
+/// "a photo of a luxury wristwatch" → "Luxury wristwatch"
+fn suggested_name_from(prompt_text: &str, subtype: Option<&str>) -> String {
+    if let Some(sub) = subtype {
+        // Subtype labels are already noun phrases ("Wristwatch", "House").
+        let mut c = sub.chars();
+        return match c.next() {
+            Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+            None => sub.to_string(),
+        };
+    }
+    let desc = prompt_text
+        .trim_start_matches("a photo of ")
+        .trim_start_matches("a ")
+        .trim_start_matches("an ");
+    let mut c = desc.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
+}
+
+/// Reuse the doc-draft paragraph as the suggested description.
+fn draft_description(
+    top: &CachedPrompt,
+    brands: &[&'static str],
+    refs: &[&String],
+) -> String {
+    let desc = top.text.trim_start_matches("a photo of ");
+    let desc = desc[..1].to_uppercase() + &desc[1..];
+    let mut d = format!("{} — photographed for asset listing. ", desc);
+    if !brands.is_empty() {
+        d.push_str(&format!(
+            "Visible branding suggests: {}. ",
+            brands.iter().map(|s| *s).collect::<Vec<_>>().join(", ")
+        ));
+    }
+    if !refs.is_empty() {
+        d.push_str(&format!(
+            "Reference/serial markings detected: {}. ",
+            refs.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
+        ));
+    }
+    d.push_str("Condition and completeness to be confirmed on inspection.");
+    d
+}
+
+fn cmd_scan(image: &Path, k: usize) -> Result<()> {
+    let cache = load_prompt_cache()?;
+    let mut vision = load_vision()?;
+    let t0 = std::time::Instant::now();
+    let img_emb = image_embedding(&mut vision, image)?;
+    eprintln!("vision embedding in {:?}", t0.elapsed());
+
+    let mut scored: Vec<(f32, &CachedPrompt)> = cache
+        .prompts
+        .iter()
+        .map(|p| (dot(&img_emb, &p.embedding) * DOT_SCALE, p))
+        .collect();
+    scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+    let probs = softmax(&scored.iter().map(|s| s.0).collect::<Vec<_>>());
+    let mut scored_prob: Vec<(f32, &CachedPrompt)> = scored
+        .iter()
+        .zip(probs.iter())
+        .map(|((_, p), pr)| (*pr, *p))
+        .collect();
+    scored_prob.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+    scored_prob.truncate(k.max(1));
+
+    let engine = load_ocr_engine()?;
+    let t1 = std::time::Instant::now();
+    let ocr = ocr_lines(&engine, image)?;
+    eprintln!("ocr: {} lines in {:?}", ocr.len(), t1.elapsed());
+
+    let matches: Vec<ScanMatch> = scored_prob
+        .iter()
+        .map(|(prob, p)| {
+            let (asset_type, asset_subtype) = parse_label(&p.label);
+            ScanMatch {
+                label: p.label.clone(),
+                asset_type,
+                asset_subtype,
+                probability: *prob,
+                prompt: p.text.clone(),
+            }
+        })
+        .collect();
+
+    let empty = ScanOutput {
+        asset_type: String::new(),
+        asset_subtype: None,
+        confidence: 0.0,
+        suggested_name: String::new(),
+        suggested_description: String::new(),
+        suggested_tags: Vec::new(),
+        matches: Vec::new(),
+        ocr_lines: ocr.clone(),
+        serial_candidates: Vec::new(),
+        brands: Vec::new(),
+    };
+    let Some(&(top_prob, top)) = scored_prob.first() else {
+        println!("{}", serde_json::to_string(&empty)?);
+        return Ok(());
+    };
+    let (asset_type, asset_subtype) = parse_label(&top.label);
+
+    let refs: Vec<&String> = ocr.iter().filter(|l| is_ref_like(l)).collect();
+    let mut brands: Vec<&'static str> = Vec::new();
+    for l in &ocr {
+        if let Some(b) = match_known_brand(l) {
+            if !brands.contains(&b) {
+                brands.push(b);
+            }
+        }
+    }
+
+    let mut tags: Vec<String> = Vec::new();
+    let mut push_tag = |t: String| {
+        let t = t.trim().to_lowercase();
+        if !t.is_empty() && !tags.contains(&t) {
+            tags.push(t);
+        }
+    };
+    push_tag(asset_type.clone());
+    if let Some(sub) = &asset_subtype {
+        push_tag(sub.clone());
+    }
+    for b in &brands {
+        push_tag((*b).to_lowercase());
+    }
+
+    let serial_candidates: Vec<String> = refs.iter().map(|s| (*s).clone()).collect();
+    let out = ScanOutput {
+        asset_type,
+        asset_subtype: asset_subtype.clone(),
+        confidence: top_prob,
+        suggested_name: suggested_name_from(&top.text, asset_subtype.as_deref()),
+        suggested_description: draft_description(top, &brands, &refs),
+        suggested_tags: tags,
+        matches,
+        ocr_lines: ocr,
+        serial_candidates,
+        brands: brands.iter().map(|s| (*s).to_string()).collect(),
+    };
+    println!("{}", serde_json::to_string(&out)?);
+    Ok(())
+}
+
+fn cmd_describe(image: &Path, k: usize) -> Result<()> {
+    let cache = load_prompt_cache()?;
+    let mut vision = load_vision()?;
+    let t0 = std::time::Instant::now();
+    let img_emb = image_embedding(&mut vision, image)?;
+    eprintln!("vision embedding in {:?}", t0.elapsed());
+
+    let mut scored: Vec<(f32, &CachedPrompt)> = cache
+        .prompts
+        .iter()
+        .map(|p| (dot(&img_emb, &p.embedding) * DOT_SCALE, p))
+        .collect();
+    scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+    // scored holds raw logits×scale; softmax gives probabilities for the doc
+    let probs = softmax(&scored.iter().map(|s| s.0).collect::<Vec<_>>());
+    let mut scored_prob: Vec<(f32, &CachedPrompt)> = scored
+        .iter()
+        .zip(probs.iter())
+        .map(|((_, p), pr)| (*pr, *p))
+        .collect();
+    scored_prob.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+    scored_prob.truncate(k);
+
+    let engine = load_ocr_engine()?;
+    let t1 = std::time::Instant::now();
+    let ocr = ocr_lines(&engine, image)?;
+    eprintln!("ocr: {} lines in {:?}", ocr.len(), t1.elapsed());
+
+    println!(
+        "{}",
+        render_asset_doc(&scored_prob, &ocr, &image.display().to_string())
+    );
+    Ok(())
+}
+
 fn usage() -> ! {
     eprintln!(
-        "usage:\n  clip-probe dump-prompts\n  clip-probe classify <image> [k]\n  clip-probe embed <image>\n\nprompt embeddings: /tmp/clipvenv/bin/python embed_prompts.py"
+        "usage:\n  clip-probe dump-prompts\n  clip-probe classify <image> [k]\n  clip-probe describe <image> [k]\n  clip-probe scan <image> [k]  (JSON for the Red app)\n  clip-probe embed <image>\n\nprompt embeddings: /tmp/clipvenv/bin/python embed_prompts.py"
     );
     std::process::exit(2);
 }
@@ -382,6 +810,16 @@ fn main() -> Result<()> {
             let img = args.get(2).map(PathBuf::from).context("missing image path")?;
             let k = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(10);
             cmd_classify(&img, k)
+        }
+        Some("describe") => {
+            let img = args.get(2).map(PathBuf::from).context("missing image path")?;
+            let k = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(5);
+            cmd_describe(&img, k)
+        }
+        Some("scan") => {
+            let img = args.get(2).map(PathBuf::from).context("missing image path")?;
+            let k = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(5);
+            cmd_scan(&img, k)
         }
         Some("embed") => {
             let img = args.get(2).map(PathBuf::from).context("missing image path")?;

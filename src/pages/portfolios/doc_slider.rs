@@ -121,6 +121,7 @@ pub fn DocSlider(
                                 aria-label={format!("View document {}. Type {}", entry.doc.name, ft)}
                                 draggable="true"
                                 on:dragstart=move |ev: leptos::ev::DragEvent| {
+                                    ev.stop_propagation();
                                     set_drag_tab_data(&ev, &NavTabKind::Document, entry.doc.id, &entry.doc.name);
                                 }
                                 on:click=move |_| open_view(doc_for_click.clone())

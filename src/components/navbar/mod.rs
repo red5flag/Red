@@ -572,7 +572,7 @@ pub fn Navbar() -> impl IntoView {
                         </div>
                         <div class="notif-drawer-body">
                             {move || if show_doc_reader.get() {
-                                document_reader_view(app_store, notification_store, move || set_show_doc_reader.set(false)).into_any()
+                                document_reader_view(app_store, organization_store, notification_store, move || set_show_doc_reader.set(false)).into_any()
                             } else {
                                 let notifs_sorted = app_store.with(|app| {
                                     organization_store.with(|org| {
@@ -742,19 +742,26 @@ pub fn Navbar() -> impl IntoView {
 /// Shows the latest update per document, with a preview and an open button.
 fn document_reader_view(
     app_store: leptos::prelude::RwSignal<crate::stores::AppStore>,
+    organization_store: leptos::prelude::RwSignal<crate::stores::OrganizationStore>,
     notification_store: leptos::prelude::RwSignal<crate::stores::NotificationStore>,
     on_done: impl Fn() + Send + Sync + 'static,
 ) -> impl IntoView {
     let on_done = std::sync::Arc::new(on_done);
     let doc_notifs = Memo::new(move |_| {
-        notification_store.with(|store| {
-        let mut grouped: std::collections::HashMap<Uuid, Vec<Notification>> =
-            std::collections::HashMap::new();
-        for n in store
-            .notifications
-            .iter()
-            .filter(|n| n.linked_doc_id.is_some() && n.target_tab.is_some())
-        {
+        app_store.with(|app| {
+            organization_store.with(|org| {
+                notification_store.with(|store| {
+                let mut grouped: std::collections::HashMap<Uuid, Vec<Notification>> =
+                    std::collections::HashMap::new();
+                for n in store
+                    .notifications
+                    .iter()
+                    .filter(|n| {
+                        n.linked_doc_id.is_some()
+                            && n.target_tab.is_some()
+                            && app.notification_is_visible(n, org)
+                    })
+                {
             grouped
                 .entry(n.linked_doc_id.unwrap())
                 .or_default()
@@ -776,6 +783,8 @@ fn document_reader_view(
             .collect();
         result.sort_by(|a, b| b.2.timestamp.cmp(&a.2.timestamp));
         result
+                })
+            })
         })
     });
 

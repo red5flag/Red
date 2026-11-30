@@ -7,6 +7,7 @@ use crate::types::ActionType;
 use leptos::prelude::*;
 use uuid::Uuid;
 
+use super::docview::{data_url_bytes, parse_preview, DocxView, Preview, SheetView, ZipView};
 use super::{detect_file_type, document_icon, read_uploaded_file, shorthand_name};
 
 /// Generate mock document content for the in-app viewer based on name and type.
@@ -576,6 +577,30 @@ pub fn DocumentViewer(
         )
     };
     let is_sheet = move || file_type.get() == "xlsx" || file_type.get() == "csv";
+    let is_pdf = move || file_type.get().eq_ignore_ascii_case("pdf");
+
+    // Real file preview: decode the stored data-URL and parse the actual file
+    // client-side (calamine for sheets, zip+XML for docx/zip). Re-runs if the
+    // declared file type is changed via the toolbar dropdown.
+    let preview = Memo::new(move |_| {
+        let url = doc_url.get_value();
+        if url.len() > 100_000_000 {
+            return None; // ~75 MB binary cap — skip absurd payloads
+        }
+        let bytes = data_url_bytes(&url)?;
+        Some(parse_preview(&bytes, &file_type.get().to_lowercase()))
+    });
+    // True when the body should show a real file rendering instead of the
+    // text content (PDF iframe, parsed sheet/docx/zip).
+    let has_file_preview = Memo::new(move |_| {
+        is_pdf()
+            || match preview.get() {
+                Some(Preview::Sheets(_))
+                | Some(Preview::Docx(_))
+                | Some(Preview::Zip(_)) => true,
+                _ => false,
+            }
+    });
 
     let apply_image_url = move || {
         let url = link_val.get().trim().to_string();
@@ -886,9 +911,27 @@ pub fn DocumentViewer(
                                 </div>
                             }.into_any()
                         } else { ().into_any() }
+                    } else if is_pdf() {
+                        let url = link_val.get();
+                        if !url.is_empty() && url != "#" {
+                            view! {
+                                <div class="dv-media-area dv-pdf-area">
+                                    <iframe class="dv-pdf-frame" src={url.clone()}
+                                        title={doc_name.get_value()} />
+                                </div>
+                            }.into_any()
+                        } else { ().into_any() }
                     } else {
                         ().into_any()
                     }
+                }}
+
+                // Real parsed previews for spreadsheet / docx / zip uploads
+                {move || match preview.get() {
+                    Some(Preview::Sheets(sheets)) => view! { <SheetView sheets={sheets} /> }.into_any(),
+                    Some(Preview::Docx(blocks)) => view! { <DocxView blocks={blocks} /> }.into_any(),
+                    Some(Preview::Zip(entries)) => view! { <ZipView entries={entries} /> }.into_any(),
+                    _ => ().into_any(),
                 }}
 
                 // Image/media URL popup (appears at cursor position)
@@ -961,7 +1004,15 @@ pub fn DocumentViewer(
                     }.into_any()
                 } else {
                     view! {
-                        <pre class="docviewer-content">{move || content.get()}</pre>
+                        // Hide the text pane when a real file rendering (PDF
+                        // iframe, parsed sheet/docx/zip) is already showing.
+                        {move || if has_file_preview.get() {
+                            ().into_any()
+                        } else {
+                            view! {
+                                <pre class="docviewer-content">{move || content.get()}</pre>
+                            }.into_any()
+                        }}
                     }.into_any()
                 }}
             </div>

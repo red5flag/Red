@@ -1,8 +1,5 @@
 use crate::components::tabs::use_tab_edit_mode;
-use crate::models::{
-    Asset, AssetGroup, AvailabilityStatus, Channel, CommercialStatus, ConditionStatus, Document,
-    LifecycleStatus, Organization, Perm, Portfolio,
-};
+use crate::models::{Asset, AssetGroup, Document, Organization, Perm, Portfolio};
 use crate::stores::{
     use_app_store, use_notification_store, use_organization_store, use_ui_store, ScrollTarget,
 };
@@ -12,10 +9,11 @@ use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 use super::{
-    asset_placeholder_url, clear_pf_drag_kind, clamp_context_menu, detect_file_type,
-    mobile_tab_gestures, name_click_handlers, nav_tab_from_drag_event, pf_drop_target,
-    phantom_edit_scope, read_image_as_data_url, set_drag_tab_data, sort_portfolios_for_ui,
-    AddPortfolioModal, AssetTarget, AssetViewer, DocEntry, DocSlider, NavTab, NavTabKind,
+    clear_pf_drag_kind, clamp_context_menu, create_channel_for_asset, detect_file_type,
+    fresh_asset_like, mobile_tab_gestures, name_click_handlers, nav_tab_from_drag_event,
+    pf_drag_kind, pf_drop_target, phantom_edit_scope, place_asset_in_target, read_image_as_data_url,
+    set_drag_tab_data, sort_portfolios_for_ui, AddPortfolioModal, AssetCreateSection,
+    AssetTarget, AssetViewer, DocEntry, DocSlider, GroupCreateFields, NavTab, NavTabKind,
     PortfolioListItem,
 };
 
@@ -115,8 +113,13 @@ pub fn PortfoliosPage() -> impl IntoView {
     let selected_ids = move || app_store.with(|s| s.selected_portfolio_ids.clone());
     let (expanded_orgs, set_expanded_orgs) = signal(HashSet::<Uuid>::new());
 
-    // Drag-and-drop navigation tabs on the portfolio controls bar.
+    // Drag-and-drop navigation tabs: dedicated drop strip between the sorting
+    // controls and the created-tabs bar.
     let (nav_tabs, set_nav_tabs) = signal(Vec::<NavTab>::new());
+    let (nav_drop_hover, set_nav_drop_hover) = signal(false);
+    // Reveals the nav-tab bar during an entity drag even when no tabs exist
+    // yet, so the first tab can be dropped onto it.
+    let (nav_drag_reveal, set_nav_drag_reveal) = signal(false);
     let (active_tab_id, set_active_tab_id) = signal(None::<Uuid>);
     let add_nav_tab = {
         let set_nav_tabs = set_nav_tabs.clone();
@@ -411,7 +414,6 @@ pub fn PortfoliosPage() -> impl IntoView {
 
     // Form signals for add asset group
     let (show_add_group, set_show_add_group) = signal(Option::<Uuid>::None);
-    let (new_group_name, set_new_group_name) = signal(String::new());
 
     // Form signals for add asset
     let (show_add_asset, set_show_add_asset) = signal(AssetTarget::default());
@@ -425,21 +427,30 @@ pub fn PortfoliosPage() -> impl IntoView {
     let (edit_portfolio_id, set_edit_portfolio_id) = signal(Option::<Uuid>::None);
     let (context_menu, set_context_menu) = signal(Option::<(Uuid, i32, i32)>::None);
     let (add_type_menu, set_add_type_menu) = signal(Option::<(i32, i32)>::None);
-    let (_org_context_menu, set_org_context_menu) = signal(Option::<(Uuid, i32, i32)>::None);
+    let (org_context_menu, set_org_context_menu) = signal(Option::<(Uuid, i32, i32)>::None);
     let (pf_image_upload_target, set_pf_image_upload_target) = signal(Option::<Uuid>::None);
     let pf_image_input_ref = NodeRef::<leptos::html::Input>::new();
-    let (new_asset_name, set_new_asset_name) = signal(String::new());
-    let (new_asset_type, set_new_asset_type) = signal(AssetType::RealEstate);
-    let (new_asset_value, set_new_asset_value) = signal(String::new());
-    let (new_channel_name, set_new_channel_name) = signal(String::new());
-    let (new_channel_rate, set_new_channel_rate) = signal(String::new());
-
+    // In-progress asset for the add form — the embedded AssetDetailView
+    // (create mode) edits it via draft_sink; contents persist across the
+    // three add forms and bulk modes until a successful create resets it.
+    let new_asset_draft = RwSignal::new(Asset::new(
+        String::new(),
+        AssetType::RealEstate,
+        0.0,
+    ));
+    let new_channel_name = RwSignal::new(String::new());
+    let new_channel_rate = RwSignal::new(String::new());
     // Portfolio add-form fields live at page level so switching between
     // Portfolio / Asset Group / Asset keeps the last entered contents.
     let new_pf_name = RwSignal::new(String::new());
     let new_pf_desc = RwSignal::new(String::new());
     let new_pf_img = RwSignal::new(Option::<String>::None);
     let new_pf_org = RwSignal::new(String::new());
+    // Group add-form fields — same persistence pattern as the portfolio form.
+    let new_group_name = RwSignal::new(String::new());
+    let new_group_desc = RwSignal::new(String::new());
+    let new_group_img = RwSignal::new(Option::<String>::None);
+    let new_group_bulk = RwSignal::new(String::new());
 
     // Context menu modal signals (Add Role, Add Organization)
     let (show_pf_add_role, set_show_pf_add_role) = signal(Option::<Uuid>::None);
@@ -519,19 +530,54 @@ pub fn PortfoliosPage() -> impl IntoView {
     };
 
     let on_add_group = Callback::new(move |portfolio_id: Uuid| {
-        let name = new_group_name.get();
-        if name.trim().is_empty() {
+        // Bulk mode: one group per line in the bulk box ("name | description").
+        // Single mode: the Title/Description/Image fields.
+        let bulk = new_group_bulk.get();
+        let items: Vec<(String, Option<String>, Option<String>)> = if !bulk.trim().is_empty() {
+            bulk.lines()
+                .filter_map(|line| {
+                    let line = line.trim();
+                    if line.is_empty() {
+                        return None;
+                    }
+                    let mut parts = line.splitn(2, '|');
+                    let name = parts.next()?.trim().to_string();
+                    if name.is_empty() {
+                        return None;
+                    }
+                    let desc = parts.next().map(|d| d.trim().to_string()).filter(|d| !d.is_empty());
+                    Some((name, desc, None))
+                })
+                .collect()
+        } else {
+            let name = new_group_name.get();
+            if name.trim().is_empty() {
+                return;
+            }
+            let desc = new_group_desc.get().trim().to_string();
+            vec![(
+                name,
+                if desc.is_empty() { None } else { Some(desc) },
+                new_group_img.get(),
+            )]
+        };
+        if items.is_empty() {
             return;
         }
-        let group = create_mock_asset_group(&name, vec![]);
         app_store.update(|s| {
             if let Some(p) = s.get_portfolio_mut(portfolio_id) {
-                p.asset_groups.push(group);
+                for (name, desc, img) in items {
+                    let mut g = AssetGroup::new(name);
+                    g.description = desc;
+                    g.image_url = img;
+                    p.asset_groups.push(g);
+                }
                 p.recalculate_values();
             }
         });
-        // Keep the entered name — the add form preserves its contents
-        // for quick repeat creation; the user edits it for the next item.
+        // Keep name/desc/image — the add form preserves its contents for
+        // quick repeat creation; the bulk box is one-shot and clears.
+        new_group_bulk.set(String::new());
         set_show_add_group.set(None);
     });
 
@@ -539,50 +585,48 @@ pub fn PortfoliosPage() -> impl IntoView {
     // a target; keep it present so it always renders as a drop target.
     app_store.update(|s| s.ensure_unassigned_portfolio());
 
-    let on_add_asset = Callback::new(move |target: AssetTarget| -> Option<Uuid> {
-        let name = new_asset_name.get();
-        if name.trim().is_empty() {
-            return None;
-        }
-        let value: f64 = new_asset_value.get().parse().unwrap_or(0.0);
-        let uploaded_by = app_store.get().current_user.id;
-        let asset = create_mock_asset(&name, new_asset_type.get(), value, value, uploaded_by);
-        let asset_id = asset.id;
-        app_store.update(|s| match target {
-            AssetTarget::PortfolioDirect(pid) => {
-                if let Some(p) = s.get_portfolio_mut(pid) {
-                    p.assets.push(asset);
-                    p.recalculate_values();
-                }
-            }
-            AssetTarget::Group(pid, gid) => {
-                if let Some(p) = s.get_portfolio_mut(pid) {
-                    if let Some(g) = p.asset_groups.iter_mut().find(|g| g.id == gid) {
-                        g.assets.push(asset);
-                        g.recalculate_values();
-                    }
-                    p.recalculate_values();
-                }
-            }
-            AssetTarget::None => {
-                // No portfolio/group chosen — park the asset in the
-                // built-in "Unassigned" portfolio so it can be dragged
-                // into place afterwards.
-                s.ensure_unassigned_portfolio();
-                if let Some(p) = s
-                    .portfolios
-                    .iter_mut()
-                    .find(|p| p.id == crate::stores::app_store::UNASSIGNED_PORTFOLIO_ID)
-                {
-                    p.assets.push(asset);
-                    p.recalculate_values();
-                }
+    // Create handlers for the top-level add form — the embedded
+    // AssetDetailView (create mode) hands back a finished Asset.
+    let top_asset_target = move || match (top_add_asset_pid.get(), top_add_asset_gid.get()) {
+        (Some(p), Some(g)) => AssetTarget::Group(p, g),
+        (Some(p), None) => AssetTarget::PortfolioDirect(p),
+        // No portfolio selected → create unassigned so it can be dragged
+        // into a portfolio/group afterwards.
+        (None, _) => AssetTarget::None,
+    };
+    let on_top_create_asset = Callback::new(move |asset: Asset| {
+        let target = top_asset_target();
+        let fresh = fresh_asset_like(&asset);
+        let mut aid = Uuid::nil();
+        app_store.update(|s| {
+            aid = place_asset_in_target(s, &target, asset)
+        });
+        app_store.update(|s| {
+            create_channel_for_asset(
+                s,
+                &new_channel_name.get(),
+                &new_channel_rate.get(),
+                aid,
+                top_add_asset_pid.get(),
+            )
+        });
+        // Keep name/type/value for series entry; per-item details reset.
+        new_asset_draft.set(fresh);
+        ui_store.update(|s| s.show_top_add_asset = false);
+    });
+    let on_top_create_assets = Callback::new(move |assets: Vec<Asset>| {
+        let target = top_asset_target();
+        let template = new_asset_draft.get();
+        app_store.update(|s| {
+            for a in assets {
+                place_asset_in_target(s, &target, a);
             }
         });
-        // Keep name/value/type/etc. — the add form preserves its last
-        // contents so creating a series of similar items is quick.
-        set_show_add_asset.set(AssetTarget::default());
-        Some(asset_id)
+        new_asset_draft.set(fresh_asset_like(&template));
+        ui_store.update(|s| s.show_top_add_asset = false);
+    });
+    let on_top_cancel_asset = Callback::new(move |_| {
+        ui_store.update(|s| s.show_top_add_asset = false);
     });
 
     let on_top_add_group = move |_| {
@@ -593,28 +637,6 @@ pub fn PortfoliosPage() -> impl IntoView {
         on_add_group.run(pid.unwrap());
         ui_store.update(|s| s.show_top_add_group = false);
         // Keep the selected portfolio — contents persist for repeat adds.
-    };
-
-    let on_top_add_asset = move |_| {
-        let pid = top_add_asset_pid.get();
-        // No portfolio selected → create the asset unassigned so it can
-        // be dragged into a portfolio/group afterwards.
-        let target = match (pid, top_add_asset_gid.get()) {
-            (Some(p), Some(g)) => AssetTarget::Group(p, g),
-            (Some(p), None) => AssetTarget::PortfolioDirect(p),
-            (None, _) => AssetTarget::None,
-        };
-        if let Some(asset_id) = on_add_asset.run(target) {
-            let name = new_channel_name.get();
-            if !name.trim().is_empty() {
-                let rate = new_channel_rate.get().parse::<f64>().ok();
-                let mut channel = Channel::new_test_channel(name, Some(asset_id), pid);
-                channel.nightly_rate_override = rate;
-                app_store.update(|s| s.add_channel(channel));
-            }
-        }
-        ui_store.update(|s| s.show_top_add_asset = false);
-        // Keep portfolio/group/channel selections — contents persist.
     };
 
     // Open exactly one top-level add form — the Portfolio / Asset Group /
@@ -655,18 +677,14 @@ pub fn PortfoliosPage() -> impl IntoView {
                         view_mode={view_mode}
                         show_add_group={show_add_group}
                         set_show_add_group={set_show_add_group}
-                        _new_group_name={new_group_name}
-                        set_new_group_name={set_new_group_name}
+                        new_group_name={new_group_name}
+                        new_group_desc={new_group_desc}
+                        new_group_img={new_group_img}
+                        new_group_bulk={new_group_bulk}
                         on_add_group={on_add_group}
                         show_add_asset={show_add_asset}
                         set_show_add_asset={set_show_add_asset}
-                        new_asset_name={new_asset_name}
-                        set_new_asset_name={set_new_asset_name}
-                        new_asset_type={new_asset_type}
-                        set_new_asset_type={set_new_asset_type}
-                        new_asset_value={new_asset_value}
-                        set_new_asset_value={set_new_asset_value}
-                        on_add_asset={on_add_asset}
+                        asset_draft={new_asset_draft}
                         child_depth={tint_idx}
                     />
                 </div>
@@ -692,18 +710,14 @@ pub fn PortfoliosPage() -> impl IntoView {
                 }
                 show_add_group={show_add_group}
                 set_show_add_group={set_show_add_group}
-                _new_group_name={new_group_name}
-                set_new_group_name={set_new_group_name}
+                new_group_name={new_group_name}
+                new_group_desc={new_group_desc}
+                new_group_img={new_group_img}
+                new_group_bulk={new_group_bulk}
                 on_add_group={on_add_group}
                 show_add_asset={show_add_asset}
                 set_show_add_asset={set_show_add_asset}
-                new_asset_name={new_asset_name}
-                set_new_asset_name={set_new_asset_name}
-                new_asset_type={new_asset_type}
-                set_new_asset_type={set_new_asset_type}
-                new_asset_value={new_asset_value}
-                set_new_asset_value={set_new_asset_value}
-                on_add_asset={on_add_asset}
+                asset_draft={new_asset_draft}
                 view_mode={view_mode}
             />
         }
@@ -712,31 +726,55 @@ pub fn PortfoliosPage() -> impl IntoView {
 
     view! {
         <div class="home-screen home-screen-pf"
-            on:dragend=move |_| clear_pf_drag_kind()
+            class:pf-show-nav-bar=move || !nav_tabs.get().is_empty() || nav_drag_reveal.get()
+            on:dragend=move |_| {
+                clear_pf_drag_kind();
+                set_nav_drag_reveal.set(false);
+            }
+            on:dragover=move |_| {
+                if pf_drag_kind().is_some() {
+                    set_nav_drag_reveal.set(true);
+                }
+            }
         >
-            // Portfolio controls bar (attached below navbar)
-            <div class="portfolio-controls-bar"
+            // Navigation-tab bar: hidden until a tab exists or an entity
+            // drag is in progress (so the first tab can be dropped). Sits
+            // between the navbar and the sorting controls; the whole strip
+            // is a drop target.
+            {move || if nav_tabs.get().is_empty() && !nav_drag_reveal.get() { ().into_any() } else { view! {
+            <div class="pf-nav-bar"
+                class:pf-nav-bar-active=move || nav_drop_hover.get()
+                title="Drop here to pin as a navigation tab"
+                on:dragenter=move |ev: leptos::ev::DragEvent| {
+                    ev.prevent_default();
+                    set_nav_drop_hover.set(true);
+                }
+                on:dragleave=move |_| set_nav_drop_hover.set(false)
                 on:dragover=move |ev: leptos::ev::DragEvent| {
                     ev.prevent_default();
                     if let Some(dt) = ev.data_transfer() { let _ = dt.set_drop_effect("copy"); }
                 }
                 on:drop=move |ev: leptos::ev::DragEvent| {
                     ev.prevent_default();
-                    match nav_tab_from_drag_event(&ev) {
-                        Some(tab) => {
-                            leptos::logging::log!("portfolio bar drop: {:?} {}", tab.kind, tab.id);
-                            add_nav_tab(tab);
-                        }
-                        None => leptos::logging::log!("portfolio bar drop: no tab data"),
+                    set_nav_drop_hover.set(false);
+                    set_nav_drag_reveal.set(false);
+                    if let Some(tab) = nav_tab_from_drag_event(&ev) {
+                        leptos::logging::log!("nav bar drop: {:?} {}", tab.kind, tab.id);
+                        add_nav_tab(tab);
                     }
                 }
             >
-                <div class="pf-nav-controls"
-                    on:dragover=move |ev: leptos::ev::DragEvent| {
-                        ev.prevent_default();
-                        if let Some(dt) = ev.data_transfer() { let _ = dt.set_drop_effect("copy"); }
-                    }
-                >
+                <div class="pf-nav-dropzone">
+                    <span class="pf-nav-dropzone-icon">"⤵"</span>
+                </div>
+                <div class="pf-nav-tabs-scroll">
+                    {render_nav_tabs}
+                </div>
+            </div>
+            }.into_any() }}
+            // Portfolio controls bar (attached below navbar + tab bar)
+            <div class="portfolio-controls-bar">
+                <div class="pf-nav-controls">
                 <button
                     class="nav-portfolio-btn"
                     class:active={move || view_mode.get() == ViewMode::List}
@@ -864,16 +902,6 @@ pub fn PortfoliosPage() -> impl IntoView {
                     }.into_any()
                 } else { ().into_any() }}
             </div>
-            {move || if nav_tabs.get().is_empty() { ().into_any() } else { view! {
-                <div class="pf-nav-tabs-scroll"
-                    on:dragover=move |ev: leptos::ev::DragEvent| {
-                        ev.prevent_default();
-                        if let Some(dt) = ev.data_transfer() { let _ = dt.set_drop_effect("copy"); }
-                    }
-                >
-                    {render_nav_tabs}
-                </div>
-            }.into_any() }}
             </div>
 
             // Hidden portfolio image uploader
@@ -1137,8 +1165,11 @@ pub fn PortfoliosPage() -> impl IntoView {
                                         NavTabKind::Organization,
                                         org_id,
                                         org_name.clone(),
-                                        move |_x, _y| {},
-                                        move || {},
+                                        move |x, y| {
+                                            set_context_menu.set(None);
+                                            set_org_context_menu.set(Some((org_id, x, y)));
+                                        },
+                                        move || set_org_context_menu.set(None),
                                     );
                                     // Drop target: portfolios/groups/assets into this org
                                     let (org_drop_hover, set_org_drop_hover) = signal(false);
@@ -1167,14 +1198,22 @@ pub fn PortfoliosPage() -> impl IntoView {
                                             on:drop=org_d_drop
                                             on:dragend=move |_| clear_pf_drag_kind()
                                             on:dragstart=move |ev: leptos::ev::DragEvent| {
+                                                ev.stop_propagation();
                                                 set_drag_tab_data(&ev, &NavTabKind::Organization, org_id, &org_name);
                                             }
-                                            on:touchstart=org_touch_start
-                                            on:touchmove=org_touch_move
-                                            on:touchend=org_touch_end
                                         >
                                             <div class="asset-group-header pf-org-group-header pf-accordion-header" role="button" tabindex="0"
                                                 aria-expanded={move || is_expanded()}
+                                                on:contextmenu=move |ev: leptos::ev::MouseEvent| {
+                                                    ev.prevent_default();
+                                                    ev.stop_propagation();
+                                                    set_context_menu.set(None);
+                                                    let (x, y) = clamp_context_menu(ev.client_x(), ev.client_y());
+                                                    set_org_context_menu.set(Some((org_id, x, y)));
+                                                }
+                                                on:touchstart=org_touch_start
+                                                on:touchmove=org_touch_move
+                                                on:touchend=org_touch_end
                                                 on:click=move |ev: leptos::ev::MouseEvent| {
                                                     ev.stop_propagation();
                                                     if !is_editing_org_name.get() && !is_editing_org_desc.get() {
@@ -1211,12 +1250,7 @@ pub fn PortfoliosPage() -> impl IntoView {
                                                         });
                                                     }
                                                 />
-                                                <div class="asset-group-icon"
-                                                    on:contextmenu=move |ev: leptos::ev::MouseEvent| {
-                                                        ev.prevent_default();
-                                                        ev.stop_propagation();
-                                                    }
-                                                >
+                                                <div class="asset-group-icon">
                                                     {if let Some(ref url) = org_image_url {
                                                         view! { <img class="pf-header-image" src={url.clone()} alt={format!("{} logo", org_name)} /> }.into_any()
                                                     } else {
@@ -1386,13 +1420,11 @@ pub fn PortfoliosPage() -> impl IntoView {
                                     }
                                 />
                             </select>
-                            <input
-                                class="login-input"
-                                type="text"
-                                placeholder="Group name"
-                                aria-label="Group name"
-                                prop:value={move || new_group_name.get()}
-                                on:input=move |ev| set_new_group_name.set(event_target_value(&ev))
+                            <GroupCreateFields
+                                name={new_group_name}
+                                desc={new_group_desc}
+                                image={new_group_img}
+                                bulk={new_group_bulk}
                             />
                             <button class="login-btn" on:click=on_top_add_group>"Create Group"</button>
                         </div>
@@ -1453,46 +1485,14 @@ pub fn PortfoliosPage() -> impl IntoView {
                                     </select>
                                 }.into_any()
                             }}
-                            <input
-                                class="login-input"
-                                type="text"
-                                placeholder="Asset name"
-                                aria-label="Asset name"
-                                prop:value={move || new_asset_name.get()}
-                                on:input=move |ev| set_new_asset_name.set(event_target_value(&ev))
+                            <AssetCreateSection
+                                draft={new_asset_draft}
+                                on_create={on_top_create_asset}
+                                on_create_many={on_top_create_assets}
+                                on_cancel={on_top_cancel_asset}
+                                channel_name={new_channel_name}
+                                channel_rate={new_channel_rate}
                             />
-                            <input
-                                class="login-input"
-                                type="text"
-                                placeholder="Value"
-                                aria-label="Value"
-                                prop:value={move || new_asset_value.get()}
-                                on:input=move |ev| set_new_asset_value.set(event_target_value(&ev))
-                            />
-                            <input class="login-input" type="text" list="asset-type-options-top" placeholder="Asset type"
-                                aria-label="Asset type"
-                                prop:value={move || new_asset_type.get().to_input_string()}
-                                on:input=move |ev| set_new_asset_type.set(AssetType::from_input(&event_target_value(&ev))) />
-                            <datalist id="asset-type-options-top">
-                                <option value="RealEstate">"Real Estate"</option>
-                                <option value="Vehicle">"Vehicle"</option>
-                                <option value="Equipment">"Equipment"</option>
-                                <option value="Stock">"Stock"</option>
-                                <option value="Bond">"Bond"</option>
-                                <option value="Commodity">"Commodity"</option>
-                                <option value="Digital">"Digital"</option>
-                                <option value="IntellectualProperty">"Intellectual Property"</option>
-                                <option value="Channel">"Channel"</option>
-                            </datalist>
-                            <input class="login-input" type="text" placeholder="Channel name (optional)"
-                                aria-label="Channel name"
-                                prop:value={move || new_channel_name.get()}
-                                on:input=move |ev| set_new_channel_name.set(event_target_value(&ev)) />
-                            <input class="login-input" type="number" placeholder="Channel nightly rate (optional)"
-                                aria-label="Channel nightly rate"
-                                prop:value={move || new_channel_rate.get()}
-                                on:input=move |ev| set_new_channel_rate.set(event_target_value(&ev)) />
-                            <button class="login-btn" on:click=on_top_add_asset>"Create Asset"</button>
                         </div>
                     })}
             </div>
@@ -1692,6 +1692,50 @@ pub fn PortfoliosPage() -> impl IntoView {
                 }.into_any()
             })}
 
+            // Context menu for organization right-click / tap-and-hold
+            {move || org_context_menu.get().map(|(oid, x, y)| {
+                let org_name = organization_store.with(|s| {
+                    s.get_organization(oid).map(|o| o.name.clone()).unwrap_or_default()
+                });
+                view! {
+                    <div class="context-menu-overlay"
+                        on:click=move |_| set_org_context_menu.set(None)
+                        on:contextmenu=move |ev: leptos::ev::MouseEvent| {
+                            ev.prevent_default();
+                            set_org_context_menu.set(None);
+                        }
+                    >
+                        <div class="context-menu"
+                            style={format!("left: {}px; top: {}px;", x, y)}
+                            on:contextmenu=move |ev: leptos::ev::MouseEvent| {
+                                ev.prevent_default();
+                                ev.stop_propagation();
+                            }
+                        >
+                            <button class="context-menu-item"
+                                on:click=move |_| {
+                                    set_org_context_menu.set(None);
+                                    set_context_menu.set(None);
+                                    ui_store.update(|s| s.open_nav_tab("organization", oid, &org_name));
+                                }
+                            >
+                                "🗔 Open in New Tab"
+                            </button>
+                            <button class="context-menu-item"
+                                on:click=move |_| {
+                                    set_org_context_menu.set(None);
+                                    set_context_menu.set(None);
+                                    new_pf_org.set(oid.to_string());
+                                    open_add_form(0);
+                                }
+                            >
+                                "📁 Create Portfolio"
+                            </button>
+                        </div>
+                    </div>
+                }.into_any()
+            })}
+
             // Add Role modal (portfolio context menu)
             {move || show_pf_add_role.get().map(|pid| {
                 let org_id = app_store.with(|s| s.portfolios.iter().find(|p| p.id == pid).and_then(|p| p.organization_id));
@@ -1851,56 +1895,5 @@ pub fn PortfoliosPage() -> impl IntoView {
         </div>
     }
 }
-fn create_mock_asset(
-    name: &str,
-    asset_type: AssetType,
-    purchase: f64,
-    current: f64,
-    uploaded_by: Uuid,
-) -> Asset {
-    let mut asset = Asset::new(name.to_string(), asset_type.clone(), purchase);
-    asset.update_value(current);
-    asset.description =
-        Some("Open Rose Rental Duplex 112, Open Rose Court, Coolangatta, QLD, 4269.".to_string());
-    asset.location = Some("Coolangatta, QLD, 4269".to_string());
-    asset.lifecycle_status = LifecycleStatus::Active;
-    asset.availability_status = AvailabilityStatus::Available;
-    asset.condition_status = ConditionStatus::New;
-    asset.commercial_status = CommercialStatus::NotOffered;
-    asset.classification.manufacturer = Some("Mock Manufacturer".to_string());
-    asset.classification.model = Some("Mock Model".to_string());
-    asset.classification.serial_number = Some(format!("SN-{}", Uuid::new_v4()));
-    asset.lifecycle.warranty_start_date = Some(chrono::Utc::now());
-    asset.lifecycle.warranty_expiry_date = Some(chrono::Utc::now() + chrono::Duration::days(365));
-    asset.images = vec![asset_placeholder_url(&asset_type, name)];
-    asset.documents = vec![
-        ("Title Deed", "pdf"),
-        ("Inspection Report", "pdf"),
-        ("Valuation", "xlsx"),
-        ("Photos", "zip"),
-        ("Contract", "docx"),
-        ("Insurance", "pdf"),
-        ("Notes", "txt"),
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(i, (n, ext))| crate::models::Document {
-        id: Uuid::new_v4(),
-        name: format!("{} {}", n, i + 1),
-        file_type: ext.to_string(),
-        content: None,
-        listing_enabled: false,
-        url: "#".to_string(),
-        uploaded_at: chrono::Utc::now(),
-        uploaded_by,
-    })
-    .collect();
-    asset.initialize_with_creator(uploaded_by, None);
-    asset
-}
-fn create_mock_asset_group(name: &str, assets: Vec<Asset>) -> AssetGroup {
-    let mut group = AssetGroup::new(name.to_string());
-    group.assets = assets;
-    group.recalculate_values();
-    group
-}
+
+

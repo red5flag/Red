@@ -410,6 +410,7 @@ html, body {
     --navbar-height: var(--bar-h);
     --footer-height: clamp(31px, 4.55vh, 47px);
     --controls-h: var(--bar-h);
+    --nav-bar-h: clamp(28px, 6vmin, 40px);
     --pf-item-h: calc(var(--bar-h) * 0.8);
     --nav-icon-size: calc(var(--bar-h) * 0.6);
 }
@@ -2569,7 +2570,14 @@ html, body {
     height: 100%;
 }
 .pf-action-btn.pf-doc-action-btn .pf-action-icon {
-    flex: 1 1 auto;
+    flex: 1 1 0;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.pf-action-btn.pf-doc-action-btn .pf-action-count {
+    flex: 1 1 0;
     min-height: 0;
     display: flex;
     align-items: center;
@@ -6326,6 +6334,567 @@ html, body {
     background: var(--accent-bg);
     border: 1px solid var(--border-color);
     margin-bottom: 0;
+}
+
+.asset-scan-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px;
+    background: var(--secondary-bg);
+    border: 1px dashed var(--border-color);
+}
+
+.asset-scan-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.asset-scan-count {
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+
+.asset-scan-thumbs {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.asset-scan-thumb {
+    position: relative;
+    display: inline-block;
+}
+
+.asset-scan-thumb img {
+    width: 56px;
+    height: 56px;
+    object-fit: cover;
+    border: 1px solid var(--border-color);
+    display: block;
+}
+
+.asset-scan-thumb-x {
+    position: absolute;
+    top: -6px;
+    right: -6px;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border-radius: 50%;
+    border: none;
+    background: var(--danger);
+    color: #fff;
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.asset-scan-error {
+    padding: 6px 8px;
+    font-size: 12px;
+    color: var(--danger);
+    border: 1px solid var(--danger);
+    background: var(--secondary-bg);
+}
+
+.asset-scan-summary {
+    padding: 8px;
+    border: 1px solid var(--border-color);
+    background: var(--primary-bg);
+    font-size: 12px;
+}
+
+.asset-scan-summary-title {
+    font-weight: 600;
+    color: var(--text-primary);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 4px;
+}
+
+.asset-scan-conf {
+    font-weight: 400;
+    color: var(--text-secondary);
+}
+
+.asset-scan-summary-body {
+    color: var(--text-secondary);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.asset-scan-ocr {
+    font-style: italic;
+}
+
+.asset-scan-ocr-lines {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.asset-scan-note {
+    color: var(--text-secondary);
+    opacity: 0.8;
+}
+
+.asset-extra-fields {
+    display: grid;
+    grid-template-columns: minmax(90px, auto) 1fr;
+    gap: 6px 8px;
+    align-items: center;
+}
+
+.asset-extra-fields .android-label {
+    font-size: 12px;
+    color: var(--text-secondary);
+    text-align: right;
+}
+
+.asset-extra-fields .android-input,
+.asset-extra-fields textarea {
+    width: 100%;
+    box-sizing: border-box;
+}
+
+/* ── Asset create section (add forms) ─────────────────────────────────── */
+
+.asset-create {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.asset-create-tabs {
+    display: flex;
+    gap: 4px;
+}
+
+.asset-create-tab {
+    flex: 1;
+    padding: 6px 8px;
+    font-size: 12px;
+    cursor: pointer;
+    background: var(--secondary-bg);
+    color: var(--text-secondary);
+    border: 1px solid var(--border-color);
+    border-bottom: none;
+}
+
+.asset-create-tab.active {
+    background: var(--primary-bg);
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.asset-create-single {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.asset-create-channel {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    padding: 8px;
+    background: var(--secondary-bg);
+    border: 1px solid var(--border-color);
+}
+
+/* ── Bulk add lists ───────────────────────────────────────────────────── */
+
+.asset-bulk {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px;
+    border: 1px solid var(--border-color);
+    background: var(--secondary-bg);
+}
+
+.asset-bulk-hint {
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+
+.asset-bulk-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 320px;
+    overflow-y: auto;
+}
+
+.asset-bulk-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px;
+    background: var(--primary-bg);
+    border: 1px solid var(--border-color);
+}
+
+.asset-bulk-fields {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.asset-bulk-row-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.asset-bulk-row-meta .android-input {
+    flex: 1;
+    min-width: 0;
+}
+
+.asset-bulk-value {
+    width: 90px;
+    flex-shrink: 0;
+}
+
+.asset-bulk-phase {
+    font-size: 11px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+}
+
+.asset-bulk-empty {
+    padding: 10px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    text-align: center;
+    border: 1px dashed var(--border-color);
+}
+
+.asset-bulk-textarea {
+    width: 100%;
+    box-sizing: border-box;
+    font-family: inherit;
+    resize: vertical;
+}
+
+.asset-bulk-remove {
+    position: static;
+}
+
+/* ── Group / portfolio create fields ──────────────────────────────────── */
+
+.group-image-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.group-bulk {
+    font-size: 12px;
+}
+
+.group-bulk summary {
+    cursor: pointer;
+    color: var(--text-secondary);
+    user-select: none;
+}
+
+.group-bulk textarea {
+    width: 100%;
+    box-sizing: border-box;
+    margin-top: 6px;
+    font-family: inherit;
+    resize: vertical;
+}
+
+.pf-mode-tabs {
+    display: flex;
+    gap: 4px;
+    margin-bottom: 8px;
+}
+
+.pf-mode-tab {
+    flex: 1;
+    padding: 6px 8px;
+    font-size: 12px;
+    cursor: pointer;
+    background: var(--secondary-bg);
+    color: var(--text-secondary);
+    border: 1px solid var(--border-color);
+}
+
+.pf-mode-tab.active {
+    background: var(--primary-bg);
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.apf-bulk-count {
+    font-size: 12px;
+    color: var(--text-secondary);
+    text-align: right;
+}
+
+/* ── Asset editor (AssetDetailView) ───────────────────────────────────── */
+
+.asset-detail-view {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--border-color);
+    background: var(--primary-bg);
+    max-height: 70vh;
+}
+
+.asset-detail-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border-color);
+    background: var(--secondary-bg);
+    flex-shrink: 0;
+}
+
+.asset-detail-save {
+    padding: 5px 14px;
+    font-size: 13px;
+    cursor: pointer;
+    background: var(--accent-bg);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+}
+
+.asset-detail-save:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.asset-detail-scroll {
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+}
+
+.asset-errors {
+    padding: 6px 10px;
+    background: var(--danger-bg, rgba(200, 50, 50, 0.08));
+    border-bottom: 1px solid var(--danger);
+    flex-shrink: 0;
+}
+
+.asset-error {
+    color: var(--danger);
+    font-size: 12px;
+    padding: 2px 0;
+}
+
+.asset-empty {
+    padding: 16px;
+    color: var(--text-secondary);
+    font-size: 13px;
+    text-align: center;
+}
+
+.asset-section-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    width: 100%;
+    padding: 8px 10px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+    background: var(--secondary-bg);
+    border: none;
+    border-bottom: 1px solid var(--border-color);
+    cursor: pointer;
+    text-align: left;
+}
+
+.asset-section-chevron {
+    color: var(--text-secondary);
+    font-size: 11px;
+}
+
+.asset-overview {
+    display: flex;
+    gap: 12px;
+    padding: 10px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.asset-overview-image {
+    width: 88px;
+    height: 88px;
+    object-fit: cover;
+    border: 1px solid var(--border-color);
+    flex-shrink: 0;
+    background: var(--secondary-bg);
+}
+
+.asset-overview-meta {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+}
+
+.asset-overview-name {
+    margin: 0;
+    font-size: 15px;
+    color: var(--text-primary);
+}
+
+.asset-overview-sub {
+    color: var(--text-secondary);
+    font-size: 12px;
+}
+
+.asset-overview-statuses {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.asset-status-badge {
+    display: inline-flex;
+    gap: 4px;
+    padding: 2px 6px;
+    font-size: 11px;
+    border: 1px solid var(--border-color);
+    background: var(--secondary-bg);
+    color: var(--text-primary);
+}
+
+.asset-status-label {
+    color: var(--text-secondary);
+}
+
+.asset-overview-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.asset-overview-row span:first-child {
+    color: var(--text-secondary);
+}
+
+.asset-form-grid {
+    display: grid;
+    grid-template-columns: minmax(100px, auto) 1fr;
+    gap: 6px 10px;
+    align-items: center;
+    padding: 10px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.asset-form-grid .android-label {
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+
+.asset-form-grid .android-input,
+.asset-form-grid .android-select,
+.asset-form-grid textarea {
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.asset-form-grid.add-relationship {
+    grid-template-columns: 1fr;
+    gap: 8px;
+}
+
+.asset-relationships {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.asset-relationship-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    font-size: 12px;
+    border: 1px solid var(--border-color);
+    background: var(--secondary-bg);
+    color: var(--text-primary);
+}
+
+.asset-relationship-type {
+    color: var(--text-secondary);
+    font-size: 11px;
+}
+
+.asset-relationship-party {
+    font-weight: 600;
+}
+
+.asset-history-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px;
+}
+
+.asset-history-item {
+    padding: 6px 8px;
+    border: 1px solid var(--border-color);
+    background: var(--secondary-bg);
+    font-size: 12px;
+}
+
+.asset-history-meta {
+    display: flex;
+    gap: 8px;
+    color: var(--text-secondary);
+    font-size: 11px;
+    margin-bottom: 2px;
+}
+
+.asset-history-type {
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.asset-history-time {
+    margin-left: auto;
+}
+
+.asset-history-field {
+    font-weight: 600;
+}
+
+.asset-history-value {
+    color: var(--text-secondary);
+}
+
+.asset-history-reason {
+    font-style: italic;
+    color: var(--text-secondary);
+}
+
+.asset-history-body {
+    color: var(--text-primary);
 }
 
 .edit-actions {
@@ -10390,6 +10959,17 @@ html, body {
     align-items: stretch;
     overflow-y: hidden;
     scroll-behavior: smooth;
+    cursor: grab;
+}
+/* While drag-scrolling: kill smooth-scroll animation so the strip tracks
+   the pointer 1:1, and block text selection / item hover effects. */
+.ai-doc-slider.ai-doc-dragging {
+    cursor: grabbing;
+    scroll-behavior: auto;
+    user-select: none;
+}
+.ai-doc-slider.ai-doc-dragging .ai-doc-slider-item {
+    pointer-events: none;
 }
 .ai-doc-slider::-webkit-scrollbar {
     height: 4px;
@@ -10594,7 +11174,7 @@ html, body {
     border-top: 1px solid var(--border-color);
     border-bottom: 1px solid var(--border-color);
     align-items: stretch;
-    min-height: 84px;
+    min-height: 72px;
 }
 .ai-image-slider::-webkit-scrollbar {
     height: 4px;
@@ -10611,6 +11191,8 @@ html, body {
 .ai-image-slider-item {
     flex-shrink: 0;
     width: 72px;
+    height: 72px;
+    box-sizing: border-box;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -10652,9 +11234,8 @@ html, body {
 
 .ai-image-slider-img {
     width: 100%;
-    height: auto;
-    aspect-ratio: 1 / 1;
-    object-fit: cover;
+    height: 100%;
+    object-fit: contain;
     border: none;
     border-radius: 0;
     background: var(--secondary-bg);
@@ -15500,7 +16081,7 @@ html, body {
 
 .portfolio-controls-bar {
     position: fixed;
-    top: var(--navbar-height);
+    top: calc(var(--navbar-height) + var(--nav-bar-h));
     left: 0;
     right: 0;
     z-index: 150;
@@ -15524,7 +16105,12 @@ html, body {
 }
 
 .home-screen-pf {
-    padding-top: var(--controls-h);
+    padding-top: calc(var(--controls-h) + var(--nav-bar-h));
+}
+/* No portfolio tabs → the tab bar isn't rendered; collapse its reserved
+   height so the controls bar and content move back up under the navbar. */
+.home-screen-pf:not(.pf-show-nav-bar) {
+    --nav-bar-h: 0px;
 }
 
 .home-screen-pf > .pf-accordion,
@@ -15639,20 +16225,76 @@ html, body {
     outline: none;
 }
 
-.pf-nav-tabs-scroll {
-    display: inline-flex;
-    flex: none;
-    align-items: stretch;
-    gap: 0;
-    padding: 0;
-    height: 100%;
-    white-space: nowrap;
-}
 .pf-nav-controls {
     display: inline-flex;
     flex: 0 0 100%;
     align-items: center;
     min-width: 100%;
+}
+/* Navigation-tab bar: dedicated strip between the navbar and the sorting
+   controls. The whole bar is a drop target for pinning tabs. */
+.pf-nav-bar {
+    position: fixed;
+    top: var(--navbar-height);
+    left: 0;
+    right: 0;
+    z-index: 150;
+    display: flex;
+    align-items: stretch;
+    height: var(--nav-bar-h);
+    background: var(--accent-bg);
+    border-bottom: 1px solid var(--border-color);
+    overflow: hidden;
+    white-space: nowrap;
+}
+.pf-nav-bar-active {
+    background: var(--highlight);
+}
+.pf-nav-bar-active .pf-nav-dropzone,
+.pf-nav-bar-active .pf-nav-tabs-scroll {
+    border-color: rgba(255, 255, 255, 0.35);
+}
+.pf-nav-tabs-scroll {
+    display: inline-flex;
+    flex: 1 1 auto;
+    align-items: stretch;
+    align-self: stretch;
+    height: 100%;
+    gap: 0;
+    padding: 0;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: thin;
+}
+.pf-nav-tabs-scroll::-webkit-scrollbar { height: 4px; }
+.pf-nav-tabs-scroll::-webkit-scrollbar-thumb {
+    background: var(--border-color);
+    border-radius: 3px;
+}
+/* Drop affordance strip at the left of the tab bar */
+.pf-nav-dropzone {
+    flex: 0 0 auto;
+    align-self: stretch;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 40px;
+    padding: 0 8px;
+    border-right: 1px dashed var(--border-color);
+    color: var(--text-secondary);
+    cursor: copy;
+    opacity: 0.6;
+    user-select: none;
+    transition: opacity 0.15s, color 0.15s;
+}
+.pf-nav-bar-active .pf-nav-dropzone {
+    opacity: 1;
+    color: #fff;
+}
+.pf-nav-dropzone-icon {
+    font-size: clamp(13px, 2vh, 17px);
+    line-height: 1;
 }
 .pf-nav-tab {
     display: inline-flex;
@@ -21129,4 +21771,174 @@ select.mp-af-input {
 }
 .ai-listing-menu-active {
     font-weight: 700;
+}
+
+/* ── Real document previews (PDF / sheets / docx / zip) ── */
+.dv-pdf-area {
+    width: 100%;
+    min-height: 70vh;
+    background: #525659;
+}
+.dv-pdf-frame {
+    display: block;
+    width: 100%;
+    height: 75vh;
+    border: none;
+    border-radius: 4px;
+    background: #fff;
+}
+
+.dv-sheet {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.dv-sheet-tabs {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+}
+.dv-sheet-tab {
+    padding: 6px 14px;
+    border: 1px solid var(--border-color);
+    border-bottom: none;
+    border-radius: 6px 6px 0 0;
+    background: var(--secondary-bg);
+    color: var(--text-secondary);
+    cursor: pointer;
+    font-size: 12px;
+}
+.dv-sheet-tab-active {
+    background: #fff;
+    color: var(--text-primary);
+    font-weight: 600;
+}
+.dv-sheet-scroll {
+    overflow: auto;
+    max-height: 70vh;
+    border: 1px solid var(--border-color);
+    border-radius: 0 6px 6px 6px;
+    background: #fff;
+}
+.dv-sheet-table {
+    border-collapse: collapse;
+    font-size: 12px;
+    min-width: 100%;
+}
+.dv-sheet-table td {
+    border: 1px solid #e0e0e0;
+    padding: 4px 10px;
+    color: #222;
+    white-space: nowrap;
+    max-width: 320px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.dv-sheet-header-row td {
+    background: #f5f5f5;
+    font-weight: 600;
+    position: sticky;
+    top: 0;
+}
+.dv-sheet-trunc {
+    font-size: 11px;
+    color: var(--text-secondary);
+    padding: 4px 2px;
+}
+
+.dv-docx {
+    max-width: 720px;
+    margin: 0 auto;
+}
+.dv-docx-h1 {
+    font-size: 22px;
+    margin: 0 0 12px;
+    color: var(--text-primary);
+}
+.dv-docx-h2 {
+    font-size: 17px;
+    margin: 18px 0 8px;
+    color: var(--text-primary);
+}
+.dv-docx-p {
+    font-size: 13px;
+    line-height: 1.6;
+    color: var(--text-primary);
+    margin: 0 0 8px;
+    white-space: pre-wrap;
+}
+.dv-docx-li {
+    font-size: 13px;
+    line-height: 1.6;
+    color: var(--text-primary);
+    padding-left: 10px;
+}
+
+.dv-zip {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.dv-zip-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+.dv-zip-count {
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+.dv-zip-toggle {
+    font-size: 12px;
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+}
+.dv-zip-scroll {
+    overflow: auto;
+    max-height: 70vh;
+}
+.dv-zip-img-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 10px;
+    margin-bottom: 14px;
+}
+.dv-zip-figure {
+    margin: 0;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    overflow: hidden;
+    background: #fff;
+}
+.dv-zip-img {
+    width: 100%;
+    height: 110px;
+    object-fit: cover;
+    display: block;
+}
+.dv-zip-img-name {
+    font-size: 10px;
+    color: var(--text-secondary);
+    padding: 4px 6px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.dv-zip-table td {
+    border: none;
+    border-bottom: 1px solid var(--border-color);
+    padding: 5px 10px;
+    font-size: 12px;
+}
+.dv-zip-name {
+    color: var(--text-primary);
+}
+.dv-zip-size {
+    color: var(--text-secondary);
+    text-align: right;
+    width: 90px;
 }

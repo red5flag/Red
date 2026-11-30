@@ -2,7 +2,7 @@ use crate::models::{
     Asset, AssetRelationship, AssetRelationshipPartyType, AssetRelationshipType,
     AvailabilityStatus, CommercialStatus, ConditionStatus, LifecycleStatus, RelatedParty,
 };
-use crate::pages::portfolios::asset_placeholder_url;
+use crate::pages::portfolios::{asset_placeholder_url, AssetScanPanel};
 use crate::stores::use_app_store;
 use crate::types::AssetType;
 use chrono::{DateTime, NaiveDate, Utc};
@@ -67,17 +67,7 @@ fn commercial_options() -> Vec<&'static str> {
 }
 
 fn asset_class_options() -> Vec<&'static str> {
-    vec![
-        "RealEstate",
-        "Vehicle",
-        "Equipment",
-        "Stock",
-        "Bond",
-        "Commodity",
-        "Digital",
-        "IntellectualProperty",
-        "Channel",
-    ]
+    AssetType::all_labels()
 }
 
 fn relationship_type_options() -> Vec<&'static str> {
@@ -138,12 +128,54 @@ fn section_header(
 
 fn class_specific_fields(
     asset_type: AssetType,
-    local: ReadSignal<Asset>,
-    set_local: WriteSignal<Asset>,
+    local: RwSignal<Asset>,
     can_edit: Signal<bool>,
 ) -> impl IntoView {
     let disabled = move || !can_edit.get();
-    match asset_type {
+    view! {
+        <div class="asset-form-grid">
+            <label class="android-label">"Serial number"</label>
+            <input
+                type="text"
+                class="android-input"
+                prop:value=move || local.get().classification.serial_number.clone().unwrap_or_default()
+                on:input=move |ev| local.update(|a| a.classification.serial_number = Some(event_target_value(&ev)))
+                disabled=disabled
+            />
+            <label class="android-label">"Model year"</label>
+            <input
+                type="text"
+                class="android-input"
+                prop:value=move || local.get().classification.model_year.clone().unwrap_or_default()
+                on:input=move |ev| local.update(|a| a.classification.model_year = Some(event_target_value(&ev)))
+                disabled=disabled
+            />
+            <label class="android-label">"Colour"</label>
+            <input
+                type="text"
+                class="android-input"
+                prop:value=move || local.get().classification.colour.clone().unwrap_or_default()
+                on:input=move |ev| local.update(|a| a.classification.colour = Some(event_target_value(&ev)))
+                disabled=disabled
+            />
+            <label class="android-label">"Dimensions"</label>
+            <input
+                type="text"
+                class="android-input"
+                prop:value=move || local.get().classification.dimensions.clone().unwrap_or_default()
+                on:input=move |ev| local.update(|a| a.classification.dimensions = Some(event_target_value(&ev)))
+                disabled=disabled
+            />
+            <label class="android-label">"Weight"</label>
+            <input
+                type="text"
+                class="android-input"
+                prop:value=move || local.get().classification.weight.clone().unwrap_or_default()
+                on:input=move |ev| local.update(|a| a.classification.weight = Some(event_target_value(&ev)))
+                disabled=disabled
+            />
+        </div>
+        {match asset_type {
         AssetType::Vehicle => view! {
             <div class="asset-form-grid">
                 <label class="android-label">"VIN"</label>
@@ -151,7 +183,7 @@ fn class_specific_fields(
                     type="text"
                     class="android-input"
                     prop:value=move || local.get().classification.vin.clone().unwrap_or_default()
-                    on:input=move |ev| set_local.update(|a| a.classification.vin = Some(event_target_value(&ev)))
+                    on:input=move |ev| local.update(|a| a.classification.vin = Some(event_target_value(&ev)))
                     disabled=disabled
                 />
                 <label class="android-label">"Registration number"</label>
@@ -159,15 +191,7 @@ fn class_specific_fields(
                     type="text"
                     class="android-input"
                     prop:value=move || local.get().classification.registration_number.clone().unwrap_or_default()
-                    on:input=move |ev| set_local.update(|a| a.classification.registration_number = Some(event_target_value(&ev)))
-                    disabled=disabled
-                />
-                <label class="android-label">"Model year"</label>
-                <input
-                    type="text"
-                    class="android-input"
-                    prop:value=move || local.get().classification.model_year.clone().unwrap_or_default()
-                    on:input=move |ev| set_local.update(|a| a.classification.model_year = Some(event_target_value(&ev)))
+                    on:input=move |ev| local.update(|a| a.classification.registration_number = Some(event_target_value(&ev)))
                     disabled=disabled
                 />
             </div>
@@ -179,7 +203,7 @@ fn class_specific_fields(
                     type="text"
                     class="android-input"
                     prop:value=move || local.get().classification.title.clone().unwrap_or_default()
-                    on:input=move |ev| set_local.update(|a| a.classification.title = Some(event_target_value(&ev)))
+                    on:input=move |ev| local.update(|a| a.classification.title = Some(event_target_value(&ev)))
                     disabled=disabled
                 />
                 <label class="android-label">"Lot"</label>
@@ -187,7 +211,7 @@ fn class_specific_fields(
                     type="text"
                     class="android-input"
                     prop:value=move || local.get().classification.lot.clone().unwrap_or_default()
-                    on:input=move |ev| set_local.update(|a| a.classification.lot = Some(event_target_value(&ev)))
+                    on:input=move |ev| local.update(|a| a.classification.lot = Some(event_target_value(&ev)))
                     disabled=disabled
                 />
                 <label class="android-label">"Plan"</label>
@@ -195,32 +219,25 @@ fn class_specific_fields(
                     type="text"
                     class="android-input"
                     prop:value=move || local.get().classification.plan.clone().unwrap_or_default()
-                    on:input=move |ev| set_local.update(|a| a.classification.plan = Some(event_target_value(&ev)))
+                    on:input=move |ev| local.update(|a| a.classification.plan = Some(event_target_value(&ev)))
                     disabled=disabled
                 />
             </div>
         }.into_any(),
         AssetType::Equipment => view! {
             <div class="asset-form-grid">
-                <label class="android-label">"Serial number"</label>
-                <input
-                    type="text"
-                    class="android-input"
-                    prop:value=move || local.get().classification.serial_number.clone().unwrap_or_default()
-                    on:input=move |ev| set_local.update(|a| a.classification.serial_number = Some(event_target_value(&ev)))
-                    disabled=disabled
-                />
                 <label class="android-label">"SKU"</label>
                 <input
                     type="text"
                     class="android-input"
                     prop:value=move || local.get().classification.sku.clone().unwrap_or_default()
-                    on:input=move |ev| set_local.update(|a| a.classification.sku = Some(event_target_value(&ev)))
+                    on:input=move |ev| local.update(|a| a.classification.sku = Some(event_target_value(&ev)))
                     disabled=disabled
                 />
             </div>
         }.into_any(),
-        _ => view! { <div class="asset-form-grid">"No extra build fields for this class."</div> }.into_any(),
+        _ => ().into_any(),
+        }}
     }
 }
 
@@ -229,16 +246,28 @@ pub(crate) fn AssetDetailView(
     asset: Asset,
     #[prop(default = None)] portfolio_id: Option<Uuid>,
     #[prop(into)] can_edit: Signal<bool>,
+    /// Create mode: when set, Save validates and hands the finished asset to
+    /// this callback instead of looking it up in the store. The add-asset
+    /// forms embed this view so creation is a true 1:1 with the editor.
+    #[prop(default = None)] on_create: Option<Callback<Asset>>,
+    /// Optional sink that mirrors every edit so a parent draft signal stays
+    /// in sync (preserves in-progress adds across form switches/modes).
+    #[prop(default = None)] draft_sink: Option<RwSignal<Asset>>,
     on_close: Callback<()>,
 ) -> impl IntoView {
     let app_store = use_app_store();
     let user_id = app_store.get().current_user.id;
 
-    let (local, set_local) = signal(asset);
+    let local = RwSignal::new(asset);
+    let creating = on_create.is_some();
+    if let Some(sink) = draft_sink {
+        Effect::new(move |_| sink.set(local.get()));
+    }
     let (errors, set_errors) = signal(Vec::<String>::new());
     let (expanded, set_expanded) = signal(HashSet::from_iter([
         "overview".to_string(),
         "identity".to_string(),
+        "images".to_string(),
         "classification".to_string(),
         "status".to_string(),
         "lifecycle".to_string(),
@@ -254,26 +283,30 @@ pub(crate) fn AssetDetailView(
             return;
         }
         set_errors.set(Vec::new());
-        app_store.update(|s| {
-            let target = if let Some(pid) = portfolio_id {
-                s.portfolios.iter_mut().find(|p| p.id == pid)
-            } else {
-                s.portfolios.first_mut()
-            };
-            if let Some(p) = target {
-                let all: Vec<_> = p
-                    .assets
-                    .iter_mut()
-                    .chain(p.asset_groups.iter_mut().flat_map(|g| g.assets.iter_mut()))
-                    .collect();
-                for a in all {
-                    if a.id == updated.id {
-                        *a = updated.clone();
-                        break;
+        if let Some(create) = on_create {
+            create.run(updated);
+        } else {
+            app_store.update(|s| {
+                let target = if let Some(pid) = portfolio_id {
+                    s.portfolios.iter_mut().find(|p| p.id == pid)
+                } else {
+                    s.portfolios.first_mut()
+                };
+                if let Some(p) = target {
+                    let all: Vec<_> = p
+                        .assets
+                        .iter_mut()
+                        .chain(p.asset_groups.iter_mut().flat_map(|g| g.assets.iter_mut()))
+                        .collect();
+                    for a in all {
+                        if a.id == updated.id {
+                            *a = updated.clone();
+                            break;
+                        }
                     }
                 }
-            }
-        });
+            });
+        }
         on_close.run(());
     };
 
@@ -315,7 +348,7 @@ pub(crate) fn AssetDetailView(
             notes: None,
             active: true,
         };
-        set_local.update(|a| {
+        local.update(|a| {
             let party_name = a
                 .relationships
                 .iter()
@@ -362,7 +395,7 @@ pub(crate) fn AssetDetailView(
         <div class="asset-detail-view">
             <div class="asset-detail-toolbar">
                 <button class="asset-detail-close" type="button" on:click=move |_| on_close.run(())>"Close"</button>
-                <span class="asset-detail-title">"Asset editor"</span>
+                <span class="asset-detail-title">{move || if creating { "New asset" } else { "Asset editor" }}</span>
                 <button class="asset-detail-save" type="button" on:click=move |_| save() disabled=disabled>"Save"</button>
             </div>
 
@@ -438,16 +471,35 @@ pub(crate) fn AssetDetailView(
                     view! {
                         <section class="asset-form-grid">
                             <label class="android-label" for="asset-name">"Asset name"</label>
-                            <input id="asset-name" type="text" class="android-input" prop:value=move || local.get().name on:input=move |ev| set_local.update(|a| a.name = event_target_value(&ev)) disabled=disabled />
+                            <input id="asset-name" type="text" class="android-input" prop:value=move || local.get().name on:input=move |ev| local.update(|a| a.name = event_target_value(&ev)) disabled=disabled />
 
                             <label class="android-label" for="asset-ref">"Reference code"</label>
-                            <input id="asset-ref" type="text" class="android-input" prop:value=move || local.get().reference_code.clone().unwrap_or_default() on:input=move |ev| set_local.update(|a| a.reference_code = Some(event_target_value(&ev))) disabled=disabled />
+                            <input id="asset-ref" type="text" class="android-input" prop:value=move || local.get().reference_code.clone().unwrap_or_default() on:input=move |ev| local.update(|a| a.reference_code = Some(event_target_value(&ev))) disabled=disabled />
 
                             <label class="android-label" for="asset-desc">"Description"</label>
-                            <textarea id="asset-desc" class="android-input" rows="3" placeholder="Brand, model, size, colour, material, condition, delivery — the shared fields every marketplace asks for" prop:value=move || local.get().description.clone().unwrap_or_default() on:input=move |ev| set_local.update(|a| a.description = Some(event_target_value(&ev))) disabled=disabled></textarea>
+                            <textarea id="asset-desc" class="android-input" rows="3" placeholder="Brand, model, size, colour, material, condition, delivery — the shared fields every marketplace asks for" prop:value=move || local.get().description.clone().unwrap_or_default() on:input=move |ev| local.update(|a| a.description = Some(event_target_value(&ev))) disabled=disabled></textarea>
 
                             <label class="android-label" for="asset-loc">"Location"</label>
-                            <input id="asset-loc" type="text" class="android-input" prop:value=move || local.get().location.clone().unwrap_or_default() on:input=move |ev| set_local.update(|a| a.location = Some(event_target_value(&ev))) disabled=disabled />
+                            <input id="asset-loc" type="text" class="android-input" prop:value=move || local.get().location.clone().unwrap_or_default() on:input=move |ev| local.update(|a| a.location = Some(event_target_value(&ev))) disabled=disabled />
+
+                            <label class="android-label" for="asset-purchase-value">"Purchase value"</label>
+                            <input id="asset-purchase-value" type="number" step="0.01" class="android-input" prop:value=move || local.get().purchase_value.to_string() on:change=move |ev| local.update(|a| a.purchase_value = event_target_value(&ev).parse::<f64>().unwrap_or(0.0)) disabled=disabled />
+
+                            <label class="android-label" for="asset-current-value">"Current value"</label>
+                            <input id="asset-current-value" type="number" step="0.01" class="android-input" prop:value=move || local.get().current_value.to_string() on:change=move |ev| local.update(|a| a.current_value = event_target_value(&ev).parse::<f64>().unwrap_or(0.0)) disabled=disabled />
+
+                            <label class="android-label" for="asset-tags">"Tags"</label>
+                            <input id="asset-tags" type="text" class="android-input" placeholder="comma, separated, tags" prop:value=move || local.get().tags.join(", ") on:change=move |ev| local.update(|a| a.tags = event_target_value(&ev).split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect()) disabled=disabled />
+                        </section>
+                    }.into_any()
+                }}
+
+                {section_header("Images", "images", expanded, set_expanded)}
+                {move || {
+                    if !expanded.get().contains("images") { return view! { <div></div> }.into_any(); }
+                    view! {
+                        <section>
+                            <AssetScanPanel asset={local} />
                         </section>
                     }.into_any()
                 }}
@@ -459,20 +511,20 @@ pub(crate) fn AssetDetailView(
                     view! {
                         <section class="asset-form-grid">
                             <label class="android-label" for="asset-class">"Asset class"</label>
-                            <select id="asset-class" class="android-select" prop:value=move || local.get().asset_type.to_input_string() on:change=move |ev| set_local.update(|a| a.asset_type = AssetType::from_input(&event_target_value(&ev))) disabled=disabled>
+                            <select id="asset-class" class="android-select" prop:value=move || local.get().asset_type.to_input_string() on:change=move |ev| local.update(|a| a.asset_type = AssetType::from_input(&event_target_value(&ev))) disabled=disabled>
                                 {asset_class_options().into_iter().map(|o| view! { <option value=o selected=move || local.get().asset_type.to_input_string() == o>{o}</option> }).collect::<Vec<_>>()}
                             </select>
 
                             <label class="android-label" for="asset-subtype">"Subtype"</label>
-                            <input id="asset-subtype" type="text" class="android-input" prop:value=move || local.get().asset_subtype.clone().unwrap_or_default() on:input=move |ev| set_local.update(|a| a.asset_subtype = Some(event_target_value(&ev))) disabled=disabled />
+                            <input id="asset-subtype" type="text" class="android-input" prop:value=move || local.get().asset_subtype.clone().unwrap_or_default() on:input=move |ev| local.update(|a| a.asset_subtype = Some(event_target_value(&ev))) disabled=disabled />
 
                             <label class="android-label" for="asset-manufacturer">"Manufacturer / brand"</label>
-                            <input id="asset-manufacturer" type="text" class="android-input" prop:value=move || local.get().classification.manufacturer.clone().unwrap_or_default() on:input=move |ev| set_local.update(|a| a.classification.manufacturer = Some(event_target_value(&ev))) disabled=disabled />
+                            <input id="asset-manufacturer" type="text" class="android-input" prop:value=move || local.get().classification.manufacturer.clone().unwrap_or_default() on:input=move |ev| local.update(|a| a.classification.manufacturer = Some(event_target_value(&ev))) disabled=disabled />
 
                             <label class="android-label" for="asset-model">"Model"</label>
-                            <input id="asset-model" type="text" class="android-input" prop:value=move || local.get().classification.model.clone().unwrap_or_default() on:input=move |ev| set_local.update(|a| a.classification.model = Some(event_target_value(&ev))) disabled=disabled />
+                            <input id="asset-model" type="text" class="android-input" prop:value=move || local.get().classification.model.clone().unwrap_or_default() on:input=move |ev| local.update(|a| a.classification.model = Some(event_target_value(&ev))) disabled=disabled />
 
-                            {class_specific_fields(asset_type, local, set_local, can_edit)}
+                            {class_specific_fields(asset_type, local, can_edit)}
                         </section>
                     }.into_any()
                 }}
@@ -486,7 +538,7 @@ pub(crate) fn AssetDetailView(
                             <select id="lifecycle-status" class="android-select" prop:value=move || local.get().lifecycle_status.as_str() on:change=move |ev| {
                                 let s = event_target_value(&ev);
                                 let user_name = Some(app_store.get().current_user.name.clone());
-                                set_local.update(|a| a.set_lifecycle_status(user_id, user_name, LifecycleStatus::from_str(&s).unwrap_or_default(), None));
+                                local.update(|a| a.set_lifecycle_status(user_id, user_name, LifecycleStatus::from_str(&s).unwrap_or_default(), None));
                             } disabled=disabled>
                                 {status_options().into_iter().map(|o| view! { <option value=o selected=move || local.get().lifecycle_status.as_str() == o>{o}</option> }).collect::<Vec<_>>()}
                             </select>
@@ -495,7 +547,7 @@ pub(crate) fn AssetDetailView(
                             <select id="availability-status" class="android-select" prop:value=move || local.get().availability_status.as_str() on:change=move |ev| {
                                 let s = event_target_value(&ev);
                                 let user_name = Some(app_store.get().current_user.name.clone());
-                                set_local.update(|a| a.set_availability_status(user_id, user_name, AvailabilityStatus::from_str(&s).unwrap_or_default(), None));
+                                local.update(|a| a.set_availability_status(user_id, user_name, AvailabilityStatus::from_str(&s).unwrap_or_default(), None));
                             } disabled=disabled>
                                 {availability_options().into_iter().map(|o| view! { <option value=o selected=move || local.get().availability_status.as_str() == o>{o}</option> }).collect::<Vec<_>>()}
                             </select>
@@ -504,7 +556,7 @@ pub(crate) fn AssetDetailView(
                             <select id="condition-status" class="android-select" prop:value=move || local.get().condition_status.as_str() on:change=move |ev| {
                                 let s = event_target_value(&ev);
                                 let user_name = Some(app_store.get().current_user.name.clone());
-                                set_local.update(|a| a.set_condition_status(user_id, user_name, ConditionStatus::from_str(&s).unwrap_or_default(), None));
+                                local.update(|a| a.set_condition_status(user_id, user_name, ConditionStatus::from_str(&s).unwrap_or_default(), None));
                             } disabled=disabled>
                                 {condition_options().into_iter().map(|o| view! { <option value=o selected=move || local.get().condition_status.as_str() == o>{o}</option> }).collect::<Vec<_>>()}
                             </select>
@@ -513,13 +565,13 @@ pub(crate) fn AssetDetailView(
                             <select id="commercial-status" class="android-select" prop:value=move || local.get().commercial_status.as_str() on:change=move |ev| {
                                 let s = event_target_value(&ev);
                                 let user_name = Some(app_store.get().current_user.name.clone());
-                                set_local.update(|a| a.set_commercial_status(user_id, user_name, CommercialStatus::from_str(&s).unwrap_or_default(), None));
+                                local.update(|a| a.set_commercial_status(user_id, user_name, CommercialStatus::from_str(&s).unwrap_or_default(), None));
                             } disabled=disabled>
                                 {commercial_options().into_iter().map(|o| view! { <option value=o selected=move || local.get().commercial_status.as_str() == o>{o}</option> }).collect::<Vec<_>>()}
                             </select>
 
                             <label class="android-label" for="status-reason">"Status reason"</label>
-                            <textarea id="status-reason" class="android-input" rows="2" prop:value=move || local.get().status_reason.clone().unwrap_or_default() on:input=move |ev| set_local.update(|a| a.status_reason = Some(event_target_value(&ev))) disabled=disabled></textarea>
+                            <textarea id="status-reason" class="android-input" rows="2" prop:value=move || local.get().status_reason.clone().unwrap_or_default() on:input=move |ev| local.update(|a| a.status_reason = Some(event_target_value(&ev))) disabled=disabled></textarea>
                         </section>
                     }.into_any()
                 }}
@@ -530,28 +582,28 @@ pub(crate) fn AssetDetailView(
                     view! {
                         <section class="asset-form-grid">
                             <label class="android-label" for="purchase-date">"Purchase date"</label>
-                            <input id="purchase-date" type="date" class="android-input" prop:value=move || date_to_input(Some(local.get().purchase_date)) on:change=move |ev| set_local.update(|a| a.purchase_date = input_to_date(&event_target_value(&ev)).unwrap_or(Utc::now())) disabled=disabled />
+                            <input id="purchase-date" type="date" class="android-input" prop:value=move || date_to_input(Some(local.get().purchase_date)) on:change=move |ev| local.update(|a| a.purchase_date = input_to_date(&event_target_value(&ev)).unwrap_or(Utc::now())) disabled=disabled />
 
                             <label class="android-label" for="commissioning-date">"Commissioning date"</label>
-                            <input id="commissioning-date" type="date" class="android-input" prop:value=move || date_to_input(local.get().lifecycle.commissioning_date) on:change=move |ev| set_local.update(|a| a.lifecycle.commissioning_date = input_to_date(&event_target_value(&ev))) disabled=disabled />
+                            <input id="commissioning-date" type="date" class="android-input" prop:value=move || date_to_input(local.get().lifecycle.commissioning_date) on:change=move |ev| local.update(|a| a.lifecycle.commissioning_date = input_to_date(&event_target_value(&ev))) disabled=disabled />
 
                             <label class="android-label" for="warranty-start">"Warranty start"</label>
-                            <input id="warranty-start" type="date" class="android-input" prop:value=move || date_to_input(local.get().lifecycle.warranty_start_date) on:change=move |ev| set_local.update(|a| a.lifecycle.warranty_start_date = input_to_date(&event_target_value(&ev))) disabled=disabled />
+                            <input id="warranty-start" type="date" class="android-input" prop:value=move || date_to_input(local.get().lifecycle.warranty_start_date) on:change=move |ev| local.update(|a| a.lifecycle.warranty_start_date = input_to_date(&event_target_value(&ev))) disabled=disabled />
 
                             <label class="android-label" for="warranty-expiry">"Warranty expiry"</label>
-                            <input id="warranty-expiry" type="date" class="android-input" prop:value=move || date_to_input(local.get().lifecycle.warranty_expiry_date) on:change=move |ev| set_local.update(|a| a.lifecycle.warranty_expiry_date = input_to_date(&event_target_value(&ev))) disabled=disabled />
+                            <input id="warranty-expiry" type="date" class="android-input" prop:value=move || date_to_input(local.get().lifecycle.warranty_expiry_date) on:change=move |ev| local.update(|a| a.lifecycle.warranty_expiry_date = input_to_date(&event_target_value(&ev))) disabled=disabled />
 
                             <label class="android-label" for="retirement-date">"Expected retirement"</label>
-                            <input id="retirement-date" type="date" class="android-input" prop:value=move || date_to_input(local.get().lifecycle.expected_retirement_date) on:change=move |ev| set_local.update(|a| a.lifecycle.expected_retirement_date = input_to_date(&event_target_value(&ev))) disabled=disabled />
+                            <input id="retirement-date" type="date" class="android-input" prop:value=move || date_to_input(local.get().lifecycle.expected_retirement_date) on:change=move |ev| local.update(|a| a.lifecycle.expected_retirement_date = input_to_date(&event_target_value(&ev))) disabled=disabled />
 
                             <label class="android-label" for="disposal-date">"Disposal date"</label>
-                            <input id="disposal-date" type="date" class="android-input" prop:value=move || date_to_input(local.get().lifecycle.disposal_date) on:change=move |ev| set_local.update(|a| a.lifecycle.disposal_date = input_to_date(&event_target_value(&ev))) disabled=disabled />
+                            <input id="disposal-date" type="date" class="android-input" prop:value=move || date_to_input(local.get().lifecycle.disposal_date) on:change=move |ev| local.update(|a| a.lifecycle.disposal_date = input_to_date(&event_target_value(&ev))) disabled=disabled />
 
                             <label class="android-label" for="disposal-method">"Disposal method"</label>
-                            <input id="disposal-method" type="text" class="android-input" prop:value=move || local.get().lifecycle.disposal_method.clone().unwrap_or_default() on:input=move |ev| set_local.update(|a| a.lifecycle.disposal_method = Some(event_target_value(&ev))) disabled=disabled />
+                            <input id="disposal-method" type="text" class="android-input" prop:value=move || local.get().lifecycle.disposal_method.clone().unwrap_or_default() on:input=move |ev| local.update(|a| a.lifecycle.disposal_method = Some(event_target_value(&ev))) disabled=disabled />
 
                             <label class="android-label" for="disposal-value">"Disposal / residual value"</label>
-                            <input id="disposal-value" type="number" class="android-input" prop:value=move || local.get().lifecycle.disposal_value.map(|v| v.to_string()).unwrap_or_default() on:change=move |ev| set_local.update(|a| a.lifecycle.disposal_value = event_target_value(&ev).parse::<f64>().ok()) disabled=disabled />
+                            <input id="disposal-value" type="number" class="android-input" prop:value=move || local.get().lifecycle.disposal_value.map(|v| v.to_string()).unwrap_or_default() on:change=move |ev| local.update(|a| a.lifecycle.disposal_value = event_target_value(&ev).parse::<f64>().ok()) disabled=disabled />
                         </section>
                     }.into_any()
                 }}
@@ -591,9 +643,9 @@ pub(crate) fn AssetDetailView(
                     }.into_any()
                 }}
 
-                {section_header("History", "history", expanded, set_expanded)}
+                {(!creating).then(|| section_header("History", "history", expanded, set_expanded))}
                 {move || {
-                    if !expanded.get().contains("history") { return view! { <div></div> }.into_any(); }
+                    if creating || !expanded.get().contains("history") { return view! { <div></div> }.into_any(); }
                     let mut events = local.get().history.clone();
                     events.reverse();
                     view! {

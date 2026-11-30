@@ -308,6 +308,11 @@ pub(crate) fn AssetItem(
     let doc_modal_version = Arc::new(AtomicU64::new(0));
     let (doc_modal_state, set_doc_modal_state) = signal(Option::<(u64, DocModalTarget)>::None);
     let (doc_action_menu, set_doc_action_menu) = signal(Option::<(i32, i32)>::None);
+    // Click-drag scrolling for the document strip:
+    // Some((start_client_x, start_scroll_left, moved_past_threshold))
+    let (doc_scroll_drag, set_doc_scroll_drag) = signal(Option::<(f64, i32, bool)>::None);
+    // Set when a drag ends; the trailing click is swallowed so cards don't open.
+    let (doc_drag_suppress_click, set_doc_drag_suppress_click) = signal(false);
     let open_doc_modal = Callback::new({
         let version = doc_modal_version.clone();
         let set_state = set_doc_modal_state;
@@ -1399,6 +1404,7 @@ pub(crate) fn AssetItem(
                 on:touchend=touch_end
                 draggable="true"
                 on:dragstart=move |ev: leptos::ev::DragEvent| {
+                    ev.stop_propagation();
                     set_drag_tab_data(&ev, &NavTabKind::Asset, asset_id, &a_name_grid_drag);
                 }
             >
@@ -1432,6 +1438,7 @@ pub(crate) fn AssetItem(
             on:dragleave=d_leave
             on:drop=d_drop
             on:dragstart=move |ev: leptos::ev::DragEvent| {
+                ev.stop_propagation();
                 set_drag_tab_data(&ev, &NavTabKind::Asset, asset_id, &a_name_list_drag);
             }
             on:contextmenu=move |ev: leptos::ev::MouseEvent| {
@@ -1628,7 +1635,8 @@ pub(crate) fn AssetItem(
                                                     }
                                                     on:mouseup=move |_| set_img_hold_down.set(false)
                                                     on:mouseleave=move |_| set_img_hold_down.set(false)
-                                                    on:dragstart=move |_| {
+                                                    on:dragstart=move |ev: leptos::ev::DragEvent| {
+                                                        ev.stop_propagation();
                                                         set_img_hold_down.set(false);
                                                         set_dragged_idx.set(Some(idx));
                                                     }
@@ -1671,7 +1679,54 @@ pub(crate) fn AssetItem(
                     </div>
                     // Horizontal document slider with + Document card
                     <div class="ai-slider-edge">
-                    <div class="ai-doc-slider" node_ref=doc_slider_ref class:ai-perm-hidden={move || !can_view_documents()} on:click=|ev| ev.stop_propagation()
+                    <div class="ai-doc-slider" node_ref=doc_slider_ref class:ai-perm-hidden={move || !can_view_documents()} class:ai-doc-dragging=move || doc_scroll_drag.get().map(|d| d.2).unwrap_or(false)
+                        on:click=move |ev| {
+                            ev.stop_propagation();
+                            set_doc_drag_suppress_click.set(false);
+                        }
+                        on:mousedown=move |ev: leptos::ev::MouseEvent| {
+                            if ev.button() == 0 {
+                                ev.prevent_default(); // no text selection at drag start
+                            }
+                        }
+                        on:pointerdown=move |ev: leptos::ev::PointerEvent| {
+                            set_doc_drag_suppress_click.set(false);
+                            if ev.pointer_type() != "mouse" || ev.button() != 0 {
+                                return;
+                            }
+                            let Some(el) = doc_slider_ref.get() else { return };
+                            if el.scroll_width() <= el.client_width() + 4 {
+                                return;
+                            }
+                            set_doc_scroll_drag.set(Some((ev.client_x() as f64, el.scroll_left(), false)));
+                            let _ = el.set_pointer_capture(ev.pointer_id());
+                        }
+                        on:pointermove=move |ev: leptos::ev::PointerEvent| {
+                            let Some((sx, ss, moved)) = doc_scroll_drag.get() else { return };
+                            if ev.buttons() & 1 == 0 {
+                                set_doc_scroll_drag.set(None);
+                                return;
+                            }
+                            let dx = ev.client_x() as f64 - sx;
+                            if !moved && dx.abs() > 5.0 {
+                                set_doc_scroll_drag.set(Some((sx, ss, true)));
+                            }
+                            if let Some(el) = doc_slider_ref.get() {
+                                el.set_scroll_left((ss as f64 - dx) as i32);
+                            }
+                            if dx.abs() > 5.0 {
+                                ev.prevent_default();
+                            }
+                        }
+                        on:pointerup=move |_| {
+                            if let Some((_, _, moved)) = doc_scroll_drag.get_untracked() {
+                                if moved {
+                                    set_doc_drag_suppress_click.set(true);
+                                }
+                            }
+                            set_doc_scroll_drag.set(None);
+                        }
+                        on:pointercancel=move |_| set_doc_scroll_drag.set(None)
                         on:wheel=move |ev: leptos::ev::WheelEvent| {
                             if let Some(el) = doc_slider_ref.get() {
                                 if el.scroll_width() > el.client_width() {
@@ -1687,6 +1742,9 @@ pub(crate) fn AssetItem(
                             aria-label={format!("Search or add documents for {}", a_name)}
                             on:click=move |ev: leptos::ev::MouseEvent| {
                                 ev.stop_propagation();
+                                if doc_drag_suppress_click.get_untracked() {
+                                    return;
+                                }
                                 let (x, y) = clamp_context_menu(ev.client_x(), ev.client_y());
                                 set_doc_action_menu.set(Some((x, y)));
                             }>
@@ -1731,7 +1789,12 @@ pub(crate) fn AssetItem(
                                     set_doc_hold_down.set(true);
                                     leptos::task::spawn_local(async move {
                                         gloo_timers::future::TimeoutFuture::new(500).await;
-                                        if doc_hold_down.get_untracked() {
+                                        // A drag-scroll in progress must not count as a hold.
+                                        let dragging = doc_scroll_drag
+                                            .get_untracked()
+                                            .map(|d| d.2)
+                                            .unwrap_or(false);
+                                        if doc_hold_down.get_untracked() && !dragging {
                                             set_doc_hold_fired.set(true);
                                             if can_edit_here.get_untracked() {
                                                 toggle_doc_listing.run(doc_id);
@@ -1779,6 +1842,9 @@ pub(crate) fn AssetItem(
                                         class:ai-doc-listed=move || doc_is_listed.get()
                                         aria-label={format!("View document {}. Type {}", dname, ft)}
                                         on:click=move |_| {
+                                            if doc_drag_suppress_click.get_untracked() {
+                                                return;
+                                            }
                                             if doc_hold_fired.get_untracked() {
                                                 set_doc_hold_fired.set(false);
                                                 return;
@@ -1824,11 +1890,19 @@ pub(crate) fn AssetItem(
                                         on:mouseenter={
                                             let update_tooltip_pos = update_tooltip_pos.clone();
                                             move |ev: leptos::ev::MouseEvent| {
+                                                if doc_scroll_drag.get_untracked().map(|d| d.2).unwrap_or(false) {
+                                                    return;
+                                                }
                                                 set_show_tooltip.set(true);
                                                 update_tooltip_pos(ev);
                                             }
                                         }
-                                        on:mousemove=update_tooltip_pos
+                                        on:mousemove=move |ev: leptos::ev::MouseEvent| {
+                                            if doc_scroll_drag.get_untracked().map(|d| d.2).unwrap_or(false) {
+                                                return;
+                                            }
+                                            update_tooltip_pos(ev);
+                                        }
                                         on:mouseleave=move |_| {
                                             set_doc_hold_down.set(false);
                                             set_show_tooltip.set(false);
